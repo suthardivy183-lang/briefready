@@ -1,0 +1,37 @@
+{
+  "name": "briefready",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BriefReady — An Assumption Firewall web application that turns messy client project messages into verified, editable project briefs without inventing missing facts.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "eval:local": "tsx scripts/eval-runner.ts --mode=local",
+    "eval:live": "tsx scripts/eval-runner.ts --mode=live --base-url=http://localhost:3000 --delay=1500"
+  },
+  "dependencies": {
+    "@google/genai": "^3.12.0",
+    "lucide-react": "^1.96.0",
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.3",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.18",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,297 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+
+  /* Editorial-Swiss Archival Surfaces & Hairline Rules */
+  --bg-canvas: #F8F7F3;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #F1EFE8;
+  --bg-topbar: rgba(248, 247, 243, 0.86);
+  --border-subtle: #E5E2D9;
+  --border-strong: #CFCBC0;
+
+  /* Carbon Editorial Ink Hierarchy */
+  --text-primary: #141517;
+  --text-secondary: #3E4147;
+  --text-muted: #6C7078;
+
+  /* Primary Action Ink */
+  --accent-obsidian: #141517;
+  --accent-obsidian-hover: #272A30;
+
+  /* Motion Timing Tokens */
+  --duration-fast: 150ms;
+  --duration-normal: 340ms;
+  --ease-editorial: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Semantic Status Tokens (always paired with icons + text labels for WCAG AA) */
+  /* Confirmed — Archival Emerald */
+  --status-confirmed-text: #047857;
+  --status-confirmed-bg: #ECFDF5;
+  --status-confirmed-border: #A7F3D0;
+
+  /* Unclear / Smell — Ochre Amber */
+  --status-unclear-text: #B45309;
+  --status-unclear-bg: #FFFBEB;
+  --status-unclear-border: #FCD34D;
+
+  /* Missing / To be confirmed — Archival Rose dashed stamp */
+  --status-missing-text: #475569;
+  --status-missing-accent: #BE123C;
+  --status-missing-bg: #FFF1F2;
+  --status-missing-border: #FDA4AF;
+
+  /* Conflict / Blocked — Crimson */
+  --status-conflict-text: #DC2626;
+  --status-conflict-bg: #FEF2F2;
+  --status-conflict-border: #FECACA;
+
+  /* Excluded (Out of Scope) — Indigo strike-through */
+  --status-excluded-text: #4338CA;
+  --status-excluded-bg: #EEF2FF;
+  --status-excluded-border: #C7D2FE;
+
+  /* Unverified — Neutral Stone */
+  --status-unverified-text: #52525B;
+  --status-unverified-bg: #F4F4F5;
+  --status-unverified-border: #D4D4D8;
+}
+
+@theme inline {
+  --font-serif: var(--font-instrument-serif), Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: var(--font-plus-jakarta-sans), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Surface & Ink Palette */
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-surface-subtle: var(--bg-surface-subtle);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-strong: var(--border-strong);
+  --color-ink-primary: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-obsidian: var(--accent-obsidian);
+  --color-obsidian-hover: var(--accent-obsidian-hover);
+
+  /* Semantic Status Palette */
+  --color-confirmed-text: var(--status-confirmed-text);
+  --color-confirmed-bg: var(--status-confirmed-bg);
+  --color-confirmed-border: var(--status-confirmed-border);
+
+  --color-unclear-text: var(--status-unclear-text);
+  --color-unclear-bg: var(--status-unclear-bg);
+  --color-unclear-border: var(--status-unclear-border);
+
+  --color-missing-text: var(--status-missing-text);
+  --color-missing-accent: var(--status-missing-accent);
+  --color-missing-bg: var(--status-missing-bg);
+  --color-missing-border: var(--status-missing-border);
+
+  --color-conflict-text: var(--status-conflict-text);
+  --color-conflict-bg: var(--status-conflict-bg);
+  --color-conflict-border: var(--status-conflict-border);
+
+  --color-excluded-text: var(--status-excluded-text);
+  --color-excluded-bg: var(--status-excluded-bg);
+  --color-excluded-border: var(--status-excluded-border);
+
+  --color-unverified-text: var(--status-unverified-text);
+  --color-unverified-bg: var(--status-unverified-bg);
+  --color-unverified-border: var(--status-unverified-border);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible,
+  [role="button"]:focus-visible,
+  [role="tab"]:focus-visible {
+    outline: 2px solid var(--accent-obsidian);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .editorial-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background-color: var(--bg-topbar);
+    border-bottom: 1px solid var(--border-subtle);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .editorial-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 1rem;
+    box-shadow:
+      0 1px 2px rgba(20, 21, 23, 0.03),
+      0 8px 24px -16px rgba(20, 21, 23, 0.08);
+  }
+
+  .editorial-sheet {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 1rem;
+    box-shadow:
+      0 1px 2px rgba(20, 21, 23, 0.04),
+      0 14px 36px -20px rgba(20, 21, 23, 0.12);
+  }
+
+  .status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 9999px;
+    border-width: 1px;
+    border-style: solid;
+    padding: 0.1875rem 0.625rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    line-height: 1.2rem;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+
+  .status-badge-confirmed {
+    color: var(--status-confirmed-text);
+    background-color: var(--status-confirmed-bg);
+    border-color: var(--status-confirmed-border);
+  }
+
+  .status-badge-unclear {
+    color: var(--status-unclear-text);
+    background-color: var(--status-unclear-bg);
+    border-color: var(--status-unclear-border);
+  }
+
+  .status-badge-missing {
+    color: var(--status-missing-accent);
+    background-color: var(--status-missing-bg);
+    border-color: var(--status-missing-border);
+    border-style: dashed;
+  }
+
+  .status-badge-conflict {
+    color: var(--status-conflict-text);
+    background-color: var(--status-conflict-bg);
+    border-color: var(--status-conflict-border);
+  }
+
+  .status-badge-excluded {
+    color: var(--status-excluded-text);
+    background-color: var(--status-excluded-bg);
+    border-color: var(--status-excluded-border);
+  }
+
+  .status-badge-excluded-label {
+    text-decoration: line-through;
+    text-decoration-thickness: 1.5px;
+    text-decoration-color: currentColor;
+  }
+
+  .status-badge-unverified {
+    color: var(--status-unverified-text);
+    background-color: var(--status-unverified-bg);
+    border-color: var(--status-unverified-border);
+    border-style: dotted;
+  }
+
+  .evidence-quote {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    color: var(--text-secondary);
+    background-color: var(--bg-canvas);
+    border: 1px solid var(--border-subtle);
+    border-left-width: 3px;
+    border-left-color: var(--border-strong);
+    border-radius: 0.5rem;
+    padding: 0.625rem 0.875rem;
+  }
+
+  /* Warm Archival Atelier Atmosphere — Daylight wash + subtle drafting grid */
+  .intake-backdrop {
+    background-color: var(--bg-canvas);
+    background-image:
+      radial-gradient(ellipse 70% 50% at 12% 0%, rgba(4, 120, 87, 0.055), transparent 60%),
+      radial-gradient(ellipse 60% 45% at 92% 10%, rgba(180, 83, 9, 0.045), transparent 55%),
+      linear-gradient(to right, rgba(20, 21, 23, 0.03) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(20, 21, 23, 0.03) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+  }
+
+  .workspace-backdrop {
+    background-color: var(--bg-canvas);
+    background-image: radial-gradient(
+      ellipse 80% 35% at 50% 0%,
+      rgba(4, 120, 87, 0.035),
+      transparent 70%
+    );
+  }
+}
+
+@keyframes editorialFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes quoteFocusPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(20, 21, 23, 0.26);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(20, 21, 23, 0.05);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(20, 21, 23, 0);
+  }
+}
+
+.animate-editorial-in {
+  animation: editorialFadeUp var(--duration-normal) var(--ease-editorial) both;
+}
+
+.stagger-1 {
+  animation-delay: 40ms;
+}
+
+.stagger-2 {
+  animation-delay: 100ms;
+}
+
+.stagger-3 {
+  animation-delay: 170ms;
+}
+
+.quote-focus-pulse {
+  animation: quoteFocusPulse 0.9s var(--ease-editorial) 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-editorial-in,
+  .quote-focus-pulse {
+    animation: none;
+  }
+}
