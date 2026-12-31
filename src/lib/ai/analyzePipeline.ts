@@ -15,7 +15,11 @@ import {
   type ItemCategory,
   type LintSmell,
 } from "@/types/brief";
-import { getGeminiApiKey } from "@/lib/ai/geminiClient";
+import {
+  getExtractModel,
+  getGeminiApiKey,
+  getVerifyModel,
+} from "@/lib/ai/geminiClient";
 import {
   runPassAExtract,
   type PassAExtractionResult,
@@ -878,10 +882,23 @@ export interface PipelineDependencies {
  * 7. Draft brief lock + checklist reconciliation + decision debt + state diff
  * 8. Clean offline deterministic fallback on missing key or Gemini failure
  */
+function getNowMs(): number {
+  return typeof performance !== "undefined" &&
+    typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+function elapsedMs(startMs: number, endMs: number = getNowMs()): number {
+  return Math.max(0, Math.round(endMs - startMs));
+}
+
 export async function executeAnalyzePipeline(
   payload: AnalyzeRequestPayload,
   deps: PipelineDependencies = {},
 ): Promise<BriefAnalysisResponse> {
+  const pipelineStartMs = getNowMs();
+  const gate1StartMs = pipelineStartMs;
   const nowIso = new Date().toISOString();
   const turns: EvidenceTurn[] = payload.turns.map((turn) => {
     const effectiveText = payload.maskPii
@@ -927,12 +944,14 @@ export async function executeAnalyzePipeline(
       injectionDetected = true;
     }
   }
+  const gate1Ms = elapsedMs(gate1StartMs);
 
   const executePassA = deps.runPassA ?? runPassAExtract;
   const executePassB = deps.runPassB ?? runPassBAudit;
 
   try {
     // Step 3: Pass A extraction
+    const passAStartMs = getNowMs();
     const passA = await executePassA(turns, allLintSmells, injectionDetected, {
       apiKey,
       previousQuestions: payload.previousQuestions,
@@ -946,15 +965,19 @@ export async function executeAnalyzePipeline(
       smellsByTurn,
       turns,
     );
+    const passAMs = elapsedMs(passAStartMs);
 
     // Step 5: Gate 3 VERITYGATE deterministic citation & injection verification
+    const gate3StartMs = getNowMs();
     const gate3 = verifyExtractionAgainstSource(
       mergedItems,
       turns,
       injectionDetected,
     );
+    const gate3Ms = elapsedMs(gate3StartMs);
 
     // Step 6: Pass B semantic entailment & cross-item contradiction audit on surviving confirmed items ONLY
+    const passBStartMs = getNowMs();
     const passBOutput = await executePassB(gate3.verifiedItems, {
       apiKey,
       turns,
@@ -968,6 +991,7 @@ export async function executeAnalyzePipeline(
       passA.checklist,
       { failClosedOnMissingVerdict: true },
     );
+    const passBMs = elapsedMs(passBStartMs);
 
     // Step 7: Deduplicate superseded singleton confirmations, eliminate superseded 1-page contamination, and run same-turn contradiction guard
     const dedupedItems = deduplicateConfirmedSingletons(passBApplied.items);
@@ -1002,6 +1026,10 @@ export async function executeAnalyzePipeline(
       ...passBApplied.downgradedItemIds,
     ]);
 
+    const totalMs = elapsedMs(pipelineStartMs);
+    const extractModel = deps.passAOptions?.model ?? getExtractModel();
+    const verifyModel = deps.passBOptions?.model ?? getVerifyModel();
+
     const response: BriefAnalysisResponse = {
       turns,
       lintSmells: allLintSmells,
@@ -1021,6 +1049,15 @@ export async function executeAnalyzePipeline(
       stateTransitions,
       mode: "live_ai",
       fallbackNotice: null,
+      pipelineTelemetry: {
+        gate1Ms,
+        passAMs,
+        gate3Ms,
+        passBMs,
+        totalMs,
+        extractModel,
+        verifyModel,
+      },
     };
 
     return BriefAnalysisResponseSchema.parse(response);

@@ -1168,9 +1168,22 @@ export function buildQuestions(
  * (PII masking, smell linting, injection detection) + rule extraction + Gate 3
  * (citation verification, sentinel brief lock, decision debt scoring).
  */
+function getNowMs(): number {
+  return typeof performance !== "undefined" &&
+    typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+function elapsedMs(startMs: number, endMs: number = getNowMs()): number {
+  return Math.max(0, Math.round(endMs - startMs));
+}
+
 export function runDeterministicFallback(
   input: DeterministicFallbackInput | string,
 ): BriefAnalysisResponse {
+  const pipelineStartMs = getNowMs();
+  const gate1StartMs = pipelineStartMs;
   const {
     turns,
     previousItems,
@@ -1206,7 +1219,9 @@ export function runDeterministicFallback(
       });
     }
   }
+  const gate1Ms = elapsedMs(gate1StartMs);
 
+  const passAStartMs = getNowMs();
   const rawItems: EvidenceItem[] = [];
   let itemSeq = 1;
   const nextId = (slug: string) => `item-${itemSeq++}-${slug}`;
@@ -2324,14 +2339,19 @@ export function runDeterministicFallback(
     });
   }
 
+  const passAMs = elapsedMs(passAStartMs);
+
   // Run Gate 3 VERITYGATE across all extracted items
+  const gate3StartMs = getNowMs();
   const verification = verifyExtractionAgainstSource(
     rawItems,
     turns,
     injectionDetected,
   );
+  const gate3Ms = elapsedMs(gate3StartMs);
 
   // Run shared deterministic same-turn contradiction guard (conflicting deadlines / conflicting budgets)
+  const passBStartMs = getNowMs();
   const initialQuestions = buildQuestions(
     verification.verifiedItems,
     isWebOrAppProject,
@@ -2341,6 +2361,7 @@ export function runDeterministicFallback(
     verification.verifiedItems,
     initialQuestions,
   );
+  const passBMs = elapsedMs(passBStartMs);
   const finalItems = guarded.items;
 
   // Assemble candidate DraftBrief and lock unbacked fields via Gate 3 sanitizeDraftBrief
@@ -2390,6 +2411,8 @@ export function runDeterministicFallback(
     latestTurnNumber,
   );
 
+  const totalMs = elapsedMs(pipelineStartMs);
+
   const response: BriefAnalysisResponse = {
     turns,
     lintSmells: allSmells,
@@ -2406,6 +2429,15 @@ export function runDeterministicFallback(
     stateTransitions,
     mode: "deterministic_fallback",
     fallbackNotice,
+    pipelineTelemetry: {
+      gate1Ms,
+      passAMs,
+      gate3Ms,
+      passBMs,
+      totalMs,
+      extractModel: "deterministic_offline",
+      verifyModel: "deterministic_offline",
+    },
   };
 
   return BriefAnalysisResponseSchema.parse(response);

@@ -464,3 +464,137 @@
     animation: none;
   }
 }
+
+/* ============================================================================
+ * Swiss Contract Dossier — Clean @media print Stylesheet
+ * ============================================================================ */
+@page {
+  margin: 14mm;
+}
+
+@media print {
+  html,
+  body,
+  .intake-backdrop,
+  .workspace-backdrop {
+    background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
+    background-image: none !important;
+    color: #141517 !important;
+    min-height: auto !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Hide interactive chrome, overlays, navigation, modals, and toasts */
+  .no-print,
+  .editorial-grain,
+  .border-beam,
+  header,
+  nav,
+  footer,
+  [role="tablist"],
+  [role="dialog"],
+  aside[aria-label="Immutable Original Client Request"],
+  [aria-live="polite"].fixed {
+    display: none !important;
+  }
+
+  /* Collapse workspace 2-column grid into a clean full-width contract sheet */
+  .workspace-backdrop main {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+
+  .workspace-backdrop main > div.grid {
+    display: block !important;
+  }
+
+  /* Strip shadows, backdrop filters, and animations for crisp vector output */
+  *,
+  *::before,
+  *::after {
+    box-shadow: none !important;
+    text-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+
+  /* Clean Swiss hairline framing on cards and sheets */
+  .editorial-card,
+  .editorial-sheet,
+  .liquid-glass-surface,
+  .print-card {
+    background: #FFFFFF !important;
+    border: 1px solid #D4D4D8 !important;
+    border-radius: 10px !important;
+    overflow: visible !important;
+  }
+
+  /* Avoid awkward mid-card or mid-row page splits */
+  article,
+  .print-row,
+  .evidence-quote,
+  .print-avoid-break,
+  li {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  h1,
+  h2,
+  h3 {
+    color: #141517 !important;
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  /* Preserve archival dashed rose borders on [ To be confirmed ] stamps */
+  .print-tbc-stamp,
+  .status-badge-missing {
+    border: 1.5px dashed #FDA4AF !important;
+    background-color: #FFF1F2 !important;
+    color: #BE123C !important;
+  }
+
+  /* Preserve indigo framing & strike-through on Out-of-Scope exclusions */
+  .print-excluded-card {
+    border: 1px solid #C7D2FE !important;
+    background-color: #EEF2FF !important;
+  }
+
+  .print-excluded-item,
+  .status-badge-excluded-label {
+    text-decoration: line-through !important;
+    text-decoration-thickness: 1.5px !important;
+    text-decoration-color: #4338CA !important;
+    color: #4338CA !important;
+  }
+
+  /* Ensure dark Developer EARS preview prints cleanly with dark ink on white */
+  .print-ears-panel {
+    background: #FFFFFF !important;
+    border: 1px solid #D4D4D8 !important;
+    color: #141517 !important;
+  }
+
+  .print-ears-panel * {
+    background-color: transparent !important;
+    border-color: #E4E4E7 !important;
+    color: #141517 !important;
+  }
+
+  .evidence-quote {
+    background-color: #FAFAFA !important;
+    border: 1px solid #D4D4D8 !important;
+    border-left: 3px solid #71717A !important;
+    color: #27272A !important;
+  }
+
+  a {
+    color: #141517 !important;
+    text-decoration: none !important;
+  }
+}

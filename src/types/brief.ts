@@ -218,6 +218,17 @@ export const AnalysisModeSchema = z.enum([
 ]);
 export type AnalysisMode = z.infer<typeof AnalysisModeSchema>;
 
+export const PipelineTelemetrySchema = z.object({
+  gate1Ms: z.number().nonnegative(),
+  passAMs: z.number().nonnegative(),
+  gate3Ms: z.number().nonnegative(),
+  passBMs: z.number().nonnegative(),
+  totalMs: z.number().nonnegative(),
+  extractModel: z.string().min(1),
+  verifyModel: z.string().min(1),
+});
+export type PipelineTelemetry = z.infer<typeof PipelineTelemetrySchema>;
+
 export const BriefAnalysisResponseSchema = z.object({
   turns: z.array(EvidenceTurnSchema),
   lintSmells: z.array(LintSmellSchema),
@@ -230,5 +241,6 @@ export const BriefAnalysisResponseSchema = z.object({
   stateTransitions: z.array(StateTransitionSchema),
   mode: AnalysisModeSchema,
   fallbackNotice: z.string().nullable().optional(),
+  pipelineTelemetry: PipelineTelemetrySchema.optional(),
 });
 export type BriefAnalysisResponse = z.infer<typeof BriefAnalysisResponseSchema>;

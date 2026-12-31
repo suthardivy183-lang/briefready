@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Link2,
   MessageSquarePlus,
+  QrCode,
   RefreshCw,
   Smartphone,
   Sparkles,
@@ -14,6 +15,7 @@ import { useToast } from "@/hooks/useToast";
 import { buildShareableReplyUrl } from "@/lib/microCardLink";
 import type { ClientQuestion, EvidenceTurn } from "@/types/brief";
 import { ClientMicroCardModal } from "@/components/ClientMicroCardModal";
+import { QrShareModal } from "@/components/QrShareModal";
 import { ToastBanner } from "@/components/ToastBanner";
 import {
   EDITORIAL_EASE,
@@ -54,6 +56,8 @@ export function ClarificationLoop({
   onSubmitFollowUp,
 }: ClarificationLoopProps) {
   const [isMicroCardOpen, setIsMicroCardOpen] = useState(false);
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [qrShareUrl, setQrShareUrl] = useState("");
   const { toastMessage, showToast } = useToast();
   const sectionRef = useRef<HTMLElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -75,6 +79,13 @@ export function ClarificationLoop({
     } catch {
       showToast("Clipboard unavailable in this browser.");
     }
+  };
+
+  const handleOpenQrModal = () => {
+    if (questions.length === 0 || typeof window === "undefined") return;
+    const shareUrl = buildShareableReplyUrl(window.location.origin, questions);
+    setQrShareUrl(shareUrl);
+    setIsQrModalOpen(true);
   };
 
   useEffect(() => {
@@ -127,6 +138,21 @@ export function ClarificationLoop({
               >
                 Share Link
               </LiquidGlassButton>
+
+              {questions.length > 0 ? (
+                <LiquidGlassButton
+                  variant="glass"
+                  size="sm"
+                  disabled={isSubmitting}
+                  onClick={handleOpenQrModal}
+                  title="Show scannable QR code for zero-login mobile client replies"
+                  iconLeft={
+                    <QrCode className="h-3.5 w-3.5 text-confirmed-text" />
+                  }
+                >
+                  QR Code
+                </LiquidGlassButton>
+              ) : null}
 
               <LiquidGlassButton
                 variant="glass"
@@ -248,6 +274,15 @@ export function ClarificationLoop({
           onReplyDraftChange("");
           onSubmitFollowUp(compiledReply);
         }}
+      />
+
+      <QrShareModal
+        open={isQrModalOpen && qrShareUrl.length > 0}
+        onClose={() => setIsQrModalOpen(false)}
+        url={qrShareUrl}
+        title="Client Quick-Reply Card"
+        subtitle="Let your client scan this QR code on their phone to tap answers — zero login, zero database."
+        badgeText="Live Phone Demo · #q= Hash"
       />
     </>
   );

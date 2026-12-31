@@ -46,7 +46,7 @@ export const metadata: Metadata = {
     siteName: "BriefReady",
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
     title: "BriefReady — Assumption Firewall for Project Briefs",
     description:
       "Verify client requirements verbatim without inventing missing facts.",

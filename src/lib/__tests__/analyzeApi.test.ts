@@ -1,7 +1,11 @@
 import type { GoogleGenAI } from "@google/genai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { POST } from "@/app/api/analyze/route";
+import { MAX_RAW_BODY_BYTES, POST } from "@/app/api/analyze/route";
 import { getSamplePresetById } from "@/data/samples";
+import {
+  analyzeRateLimiter,
+  SlidingWindowRateLimiter,
+} from "@/lib/rateLimit";
 import {
   executeAnalyzePipeline,
   LIVE_AI_FALLBACK_NOTICE,
@@ -769,10 +773,96 @@ describe("API Pipeline Orchestration & POST /api/analyze", () => {
 
     expect(okRes.status).toBe(200);
     expect(okRes.headers.get("Cache-Control")).toContain("no-store");
+    expect(okRes.headers.get("X-RateLimit-Limit")).toBe("30");
 
     const data = BriefAnalysisResponseSchema.parse(await okRes.json());
     expect(data.mode).toBe("deterministic_fallback");
     expect(data.fallbackNotice).toBe(MISSING_API_KEY_NOTICE);
     expect(data.turns[0]?.maskedText).toContain("[REDACTED_EMAIL_1]");
+  });
+
+  it("enforces sliding-window per-IP rate limiting and recovers cleanly after window elapses", () => {
+    const limiter = new SlidingWindowRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 2,
+      maxTrackedKeys: 50,
+    });
+
+    const first = limiter.check("203.0.113.10", 1_000);
+    expect(first.allowed).toBe(true);
+    expect(first.remaining).toBe(1);
+
+    const second = limiter.check("203.0.113.10", 2_000);
+    expect(second.allowed).toBe(true);
+    expect(second.remaining).toBe(0);
+
+    const blocked = limiter.check("203.0.113.10", 3_000);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.remaining).toBe(0);
+    expect(blocked.retryAfterSeconds).toBeGreaterThanOrEqual(58);
+
+    // Separate IP is unaffected
+    expect(limiter.check("203.0.113.11", 3_000).allowed).toBe(true);
+
+    // Original IP recovers once sliding window passes both earlier hits (1_000ms & 2_000ms)
+    const recovered = limiter.check("203.0.113.10", 62_500);
+    expect(recovered.allowed).toBe(true);
+    expect(recovered.remaining).toBe(1);
+  });
+
+  it("rejects raw payloads exceeding 128 KB with HTTP 413 before JSON parsing", async () => {
+    analyzeRateLimiter.reset();
+    const hugeBody = "x".repeat(MAX_RAW_BODY_BYTES + 128);
+
+    const res = await POST(
+      new Request("http://localhost/api/analyze", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": "198.51.100.7",
+        },
+        body: hugeBody,
+      }),
+    );
+
+    expect(res.status).toBe(413);
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    const json = (await res.json()) as { error: string };
+    expect(json.error).toMatch(/128 KB/i);
+  });
+
+  it("returns HTTP 429 with Retry-After when a single IP exhausts the /api/analyze rate limit", async () => {
+    analyzeRateLimiter.reset();
+    const ip = "198.51.100.99";
+
+    for (let i = 0; i < 30; i += 1) {
+      const res = await POST(
+        new Request("http://localhost/api/analyze", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-forwarded-for": ip,
+          },
+          body: "{",
+        }),
+      );
+      expect(res.status).toBe(400);
+    }
+
+    const limitedRes = await POST(
+      new Request("http://localhost/api/analyze", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": ip,
+        },
+        body: "{}",
+      }),
+    );
+
+    expect(limitedRes.status).toBe(429);
+    expect(limitedRes.headers.get("X-RateLimit-Remaining")).toBe("0");
+    expect(Number(limitedRes.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
+    analyzeRateLimiter.reset();
   });
 });

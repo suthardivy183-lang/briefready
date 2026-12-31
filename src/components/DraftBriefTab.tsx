@@ -15,6 +15,8 @@ import {
   ListChecks,
   PenLine,
   Plus,
+  Printer,
+  QrCode,
   Quote,
   ShieldAlert,
   ShieldCheck,
@@ -25,6 +27,11 @@ import { AnimatePresence, motion } from "motion/react";
 import type { PendingFieldConflicts } from "@/lib/briefEditSync";
 import { cn } from "@/lib/cn";
 import { useToast } from "@/hooks/useToast";
+import {
+  buildShareableBriefUrl,
+  computeScopeFingerprint,
+  normalizeBriefSignOffPayload,
+} from "@/lib/briefSignOffLink";
 import { inferDefaultDebtTier, OPEN_DEBT_STATUSES } from "@/lib/decisionDebt";
 import {
   generateBriefMarkdown,
@@ -38,6 +45,7 @@ import {
   type DraftBrief,
   type EvidenceItem,
 } from "@/types/brief";
+import { QrShareModal } from "@/components/QrShareModal";
 import { ToastBanner } from "@/components/ToastBanner";
 import {
   AnimatedDisclosure,
@@ -140,8 +148,24 @@ export function DraftBriefTab({
     null,
   );
   const [checklistDraft, setChecklistDraft] = useState("");
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [signOffUrl, setSignOffUrl] = useState("");
 
   const { toastMessage, showToast } = useToast();
+
+  const scopeFingerprint = useMemo(
+    () =>
+      computeScopeFingerprint(
+        normalizeBriefSignOffPayload({
+          draftBrief,
+          items,
+          checklist,
+          decisionDebt,
+          generatedAt: "1970-01-01T00:00:00.000Z",
+        }),
+      ),
+    [draftBrief, items, checklist, decisionDebt],
+  );
 
   const debtBuckets = useMemo(() => {
     const tier1: EvidenceItem[] = [];
@@ -450,6 +474,29 @@ export function DraftBriefTab({
     showToast(`Downloaded ${filename}`);
   };
 
+  const handlePrintBrief = () => {
+    window.print();
+  };
+
+  const handleOpenSignOffModal = () => {
+    const origin =
+      typeof window !== "undefined"
+        ? window.location.origin
+        : "https://briefready.app";
+    const url = buildShareableBriefUrl(
+      origin,
+      {
+        draftBrief,
+        items,
+        checklist,
+        decisionDebt,
+      },
+      { maxUrlLength: 2250 },
+    );
+    setSignOffUrl(url);
+    setIsQrModalOpen(true);
+  };
+
   const ReadinessIcon = readinessSummary.icon;
 
   const renderChecklistRow = (item: ChecklistItem) => {
@@ -556,7 +603,7 @@ export function DraftBriefTab({
                   Confirmed
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-missing-border bg-missing-bg/85 px-2 py-0.5 font-mono text-[10px] font-medium text-missing-accent">
+                <span className="print-tbc-stamp inline-flex items-center gap-1 rounded-full border border-dashed border-missing-border bg-missing-bg/85 px-2 py-0.5 font-mono text-[10px] font-medium text-missing-accent">
                   <HelpCircle className="h-2.5 w-2.5" aria-hidden="true" />
                   To be confirmed
                 </span>
@@ -588,7 +635,7 @@ export function DraftBriefTab({
           type="button"
           onClick={() => onDeleteChecklistItem(item.id)}
           aria-label={`Delete ${item.task}`}
-          className="cursor-pointer rounded-lg p-1.5 text-ink-muted opacity-70 transition-all hover:bg-conflict-bg hover:text-conflict-text group-hover:opacity-100"
+          className="no-print cursor-pointer rounded-lg p-1.5 text-ink-muted opacity-70 transition-all hover:bg-conflict-bg hover:text-conflict-text group-hover:opacity-100"
         >
           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
@@ -600,12 +647,42 @@ export function DraftBriefTab({
     <div className="space-y-5">
       <ToastBanner message={toastMessage} />
 
+      <QrShareModal
+        open={isQrModalOpen}
+        onClose={() => setIsQrModalOpen(false)}
+        url={signOffUrl}
+        title="Verified Brief Sign-Off Link"
+        subtitle="Share or scan so your client can review confirmed scope, exclusions, and copy a timestamped approval receipt."
+        badgeText="Zero-DB Scope Sign-Off · #b= Hash"
+      />
+
+      {/* Print-only Swiss Contract Dossier Masthead */}
+      <div className="hidden items-end justify-between border-b-2 border-[#141517] pb-3 print:flex">
+        <div>
+          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#52525B]">
+            BriefReady · Zero-Assumption Scope Dossier
+          </p>
+          <p className="mt-0.5 font-serif text-xl text-[#141517]">
+            {draftBrief.projectType.trim() &&
+            draftBrief.projectType.trim() !== TO_BE_CONFIRMED
+              ? draftBrief.projectType.trim()
+              : "Verified Project Brief"}
+          </p>
+        </div>
+        <div className="text-right font-mono text-[10.5px] text-[#3E4147]">
+          <p className="font-semibold text-[#141517]">
+            Scope ID: {scopeFingerprint}
+          </p>
+          <p>{readinessSummary.badgeLabel}</p>
+        </div>
+      </div>
+
       {/* 1. Readiness Banner & Human Review Ribbon */}
       <Reveal y={8}>
         <SpotlightCard
           as="section"
           accent={readinessSummary.accent}
-          className="overflow-hidden"
+          className="print-card overflow-hidden"
         >
           <div
             className={cn(
@@ -673,7 +750,7 @@ export function DraftBriefTab({
 
           {/* Archival Human Review Ribbon */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle/80 bg-white/75 px-4 py-2 text-[11px] text-ink-secondary backdrop-blur-md sm:px-5">
-            <span className="inline-flex items-center gap-1.5 font-medium">
+            <span className="no-print inline-flex items-center gap-1.5 font-medium">
               <Sparkles
                 className="h-3 w-3 shrink-0 text-ink-muted"
                 aria-hidden="true"
@@ -682,7 +759,8 @@ export function DraftBriefTab({
             </span>
             <span className="font-mono text-[10px] text-ink-muted">
               {scalarFieldStats.confirmedCount}/{BRIEF_FIELDS.length} fields
-              populated · {scalarFieldStats.tbcCount} TBC
+              populated · {scalarFieldStats.tbcCount} TBC · Scope{" "}
+              {scopeFingerprint}
             </span>
           </div>
         </SpotlightCard>
@@ -699,7 +777,7 @@ export function DraftBriefTab({
             <SpotlightCard
               as="article"
               accent={tier.accent}
-              className="flex h-full flex-col justify-between p-4"
+              className="print-card flex h-full flex-col justify-between p-4"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -770,7 +848,7 @@ export function DraftBriefTab({
       </StaggerList>
 
       {/* 3. Dual-Mode Spec Switch & Tactile Liquid Glass Export Dock */}
-      <Reveal y={8} delay={0.06}>
+      <Reveal y={8} delay={0.06} className="no-print">
         <SpotlightCard
           as="section"
           accent="neutral"
@@ -786,6 +864,22 @@ export function DraftBriefTab({
           />
 
           <div className="flex flex-wrap items-center gap-2">
+            <LiquidGlassButton
+              variant="emerald"
+              size="sm"
+              iconLeft={<QrCode className="h-3.5 w-3.5" />}
+              onClick={handleOpenSignOffModal}
+            >
+              Client Sign-Off Link &amp; QR
+            </LiquidGlassButton>
+            <LiquidGlassButton
+              variant="glass"
+              size="sm"
+              iconLeft={<Printer className="h-3.5 w-3.5" />}
+              onClick={handlePrintBrief}
+            >
+              Print / Save PDF
+            </LiquidGlassButton>
             <LiquidGlassButton
               variant="obsidian"
               size="sm"
@@ -816,7 +910,7 @@ export function DraftBriefTab({
 
       {/* Optional Developer EARS Spec Preview Panel */}
       <AnimatedDisclosure open={specMode === "developer_ears"}>
-        <section className="relative isolate overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-b from-[#161920] to-[#0D0F13] p-5 text-slate-100 shadow-[0_14px_38px_-16px_rgba(13,15,19,0.75),inset_0_1px_0_rgba(255,255,255,0.12)]">
+        <section className="print-ears-panel print-card relative isolate overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-b from-[#161920] to-[#0D0F13] p-5 text-slate-100 shadow-[0_14px_38px_-16px_rgba(13,15,19,0.75),inset_0_1px_0_rgba(255,255,255,0.12)]">
           <span
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/45 to-transparent"
@@ -860,7 +954,12 @@ export function DraftBriefTab({
 
       {/* 4. Archival Editable Draft Brief Sheet (Executive Swiss Contract Dossier) */}
       <Reveal y={10} delay={0.08}>
-        <SpotlightCard as="section" elevated accent="neutral">
+        <SpotlightCard
+          as="section"
+          elevated
+          accent="neutral"
+          className="print-card"
+        >
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle bg-gradient-to-b from-canvas/90 to-canvas/55 px-5 py-4 sm:px-6">
             <div>
               <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-muted">
@@ -870,7 +969,7 @@ export function DraftBriefTab({
                 Project Scope Brief
               </h3>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-white/85 px-2.5 py-1 font-mono text-[10.5px] text-ink-muted shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
+            <span className="no-print inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-white/85 px-2.5 py-1 font-mono text-[10.5px] text-ink-muted shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
               <PenLine className="h-3 w-3" aria-hidden="true" />
               Click any row to edit
             </span>
@@ -892,7 +991,7 @@ export function DraftBriefTab({
               return (
                 <div
                   key={field.key}
-                  className="grid gap-2 px-5 py-3.5 transition-colors hover:bg-canvas/35 sm:grid-cols-12 sm:items-start sm:gap-4 sm:px-6"
+                  className="print-row grid gap-2 px-5 py-3.5 transition-colors hover:bg-canvas/35 sm:grid-cols-12 sm:items-start sm:gap-4 sm:px-6"
                 >
                   {/* Left Swiss Label & Provenance Column */}
                   <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5 sm:col-span-4 sm:flex-col sm:items-start">
@@ -985,7 +1084,7 @@ export function DraftBriefTab({
                         )}
                       >
                         {isTbc ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-missing-border/90 bg-white/80 px-2 py-0.5 font-mono text-[11.5px] font-semibold tracking-tight text-missing-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
+                          <span className="print-tbc-stamp inline-flex items-center gap-1.5 rounded-md border border-dashed border-missing-border/90 bg-white/80 px-2 py-0.5 font-mono text-[11.5px] font-semibold tracking-tight text-missing-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
                             <HelpCircle
                               className="h-3.5 w-3.5 shrink-0"
                               aria-hidden="true"
@@ -997,7 +1096,7 @@ export function DraftBriefTab({
                             {value}
                           </span>
                         )}
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 font-mono text-[10px] text-ink-muted opacity-0 transition-all group-hover:border-border-subtle group-hover:bg-surface group-hover:opacity-100">
+                        <span className="no-print inline-flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 font-mono text-[10px] text-ink-muted opacity-0 transition-all group-hover:border-border-subtle group-hover:bg-surface group-hover:opacity-100">
                           <PenLine className="h-3 w-3" aria-hidden="true" />
                           Edit
                         </span>
@@ -1014,7 +1113,7 @@ export function DraftBriefTab({
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -4 }}
                           transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
-                          className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-unclear-border bg-gradient-to-r from-unclear-bg/95 to-amber-50/70 px-3.5 py-2.5 text-[11.5px] text-unclear-text shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
+                          className="no-print mt-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-unclear-border bg-gradient-to-r from-unclear-bg/95 to-amber-50/70 px-3.5 py-2.5 text-[11.5px] text-unclear-text shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
                         >
                           <div className="min-w-0 flex-1">
                             <span className="font-semibold">
@@ -1063,7 +1162,7 @@ export function DraftBriefTab({
         <SpotlightCard
           as="section"
           accent="neutral"
-          className="space-y-4 p-5 sm:p-6"
+          className="print-card space-y-4 p-5 sm:p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/80 pb-3.5">
             <div className="flex items-center gap-2.5">
@@ -1074,7 +1173,7 @@ export function DraftBriefTab({
                 <h3 className="font-serif text-xl leading-none text-ink-primary">
                   Deliverables Checklist
                 </h3>
-                <p className="mt-0.5 text-[11px] text-ink-muted">
+                <p className="no-print mt-0.5 text-[11px] text-ink-muted">
                   Click any deliverable to edit · Confirmed items stay locked to
                   evidence
                 </p>
@@ -1123,7 +1222,7 @@ export function DraftBriefTab({
 
           <form
             onSubmit={handleAddDeliverable}
-            className="flex flex-wrap items-center gap-2 border-t border-border-subtle/80 pt-4 sm:flex-nowrap"
+            className="no-print flex flex-wrap items-center gap-2 border-t border-border-subtle/80 pt-4 sm:flex-nowrap"
           >
             <input
               type="text"
@@ -1152,7 +1251,7 @@ export function DraftBriefTab({
           <SpotlightCard
             as="section"
             accent="indigo"
-            className="flex flex-col justify-between bg-excluded-bg/35 p-5"
+            className="print-card print-excluded-card flex flex-col justify-between bg-excluded-bg/35 p-5"
           >
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -1198,14 +1297,14 @@ export function DraftBriefTab({
                         transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
                         className="group flex items-center justify-between gap-2 rounded-xl border border-excluded-border/90 bg-white/90 px-3 py-2 text-xs text-excluded-text shadow-[0_1px_2px_rgba(67,56,202,0.05),inset_0_1px_0_rgba(255,255,255,0.95)]"
                       >
-                        <span className="line-through decoration-indigo-400/90 decoration-[1.5px]">
+                        <span className="print-excluded-item line-through decoration-indigo-400/90 decoration-[1.5px]">
                           {exclusion}
                         </span>
                         <button
                           type="button"
                           onClick={() => handleRemoveExclusionAt(idx)}
                           aria-label={`Remove exclusion ${exclusion}`}
-                          className="cursor-pointer rounded-md p-1 text-indigo-400 transition-colors hover:bg-conflict-bg hover:text-conflict-text"
+                          className="no-print cursor-pointer rounded-md p-1 text-indigo-400 transition-colors hover:bg-conflict-bg hover:text-conflict-text"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -1224,7 +1323,7 @@ export function DraftBriefTab({
 
             <form
               onSubmit={handleAddExclusion}
-              className="mt-4 flex flex-wrap gap-2 sm:flex-nowrap"
+              className="no-print mt-4 flex flex-wrap gap-2 sm:flex-nowrap"
             >
               <input
                 type="text"
@@ -1250,7 +1349,7 @@ export function DraftBriefTab({
           <SpotlightCard
             as="section"
             accent="emerald"
-            className="flex flex-col justify-between p-5"
+            className="print-card flex flex-col justify-between p-5"
           >
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -1297,13 +1396,16 @@ export function DraftBriefTab({
                           onChange={(event) =>
                             handleUpdateConstraintAt(idx, event.target.value)
                           }
-                          className="min-w-0 flex-1 bg-transparent text-xs text-ink-primary focus:outline-none"
+                          className="min-w-0 flex-1 bg-transparent text-xs text-ink-primary focus:outline-none print:hidden"
                         />
+                        <span className="hidden text-xs text-ink-primary print:inline">
+                          {constraint}
+                        </span>
                         <button
                           type="button"
                           onClick={() => handleRemoveConstraintAt(idx)}
                           aria-label={`Remove constraint ${constraint}`}
-                          className="cursor-pointer rounded-md p-1 text-ink-muted transition-colors hover:bg-conflict-bg hover:text-conflict-text"
+                          className="no-print cursor-pointer rounded-md p-1 text-ink-muted transition-colors hover:bg-conflict-bg hover:text-conflict-text"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -1320,7 +1422,7 @@ export function DraftBriefTab({
 
             <form
               onSubmit={handleAddConstraint}
-              className="mt-4 flex flex-wrap gap-2 sm:flex-nowrap"
+              className="no-print mt-4 flex flex-wrap gap-2 sm:flex-nowrap"
             >
               <input
                 type="text"

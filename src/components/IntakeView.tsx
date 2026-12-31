@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,8 +8,12 @@ import {
   CheckCircle2,
   Cpu,
   FileCheck2,
+  FileText,
+  History,
   ListChecks,
   Lock,
+  Mic,
+  MicOff,
   Quote,
   RefreshCw,
   Scale,
@@ -19,7 +23,9 @@ import {
   ShieldOff,
   Stethoscope,
   Trash2,
+  Upload,
   WifiOff,
+  X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { SAMPLE_PRESETS, type SamplePreset } from "@/data/samples";
@@ -101,6 +107,78 @@ const PROVENANCE_STEPS = [
   },
 ] as const;
 
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  0?: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionInstanceLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionInstanceLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const win = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
+
+function subscribeNoop(): () => void {
+  return () => {};
+}
+
+function getSpeechSupportedSnapshot(): boolean {
+  return getSpeechRecognitionCtor() !== null;
+}
+
+function getSpeechSupportedServerSnapshot(): boolean {
+  return false;
+}
+
+const ALLOWED_THREAD_EXTENSIONS = [".txt", ".md", ".eml"] as const;
+const ALLOWED_THREAD_MIME_TYPES = new Set([
+  "text/plain",
+  "text/markdown",
+  "text/x-markdown",
+  "message/rfc822",
+]);
+
+function isSupportedThreadFile(file: File): boolean {
+  const lowerName = file.name.toLowerCase();
+  if (ALLOWED_THREAD_EXTENSIONS.some((ext) => lowerName.endsWith(ext))) {
+    return true;
+  }
+  return (
+    file.type.length > 0 &&
+    ALLOWED_THREAD_MIME_TYPES.has(file.type.toLowerCase())
+  );
+}
+
+interface ComposerNotice {
+  tone: "success" | "warning" | "error";
+  text: string;
+}
+
 interface IntakeViewProps {
   message: string;
   maskPii: boolean;
@@ -110,6 +188,8 @@ interface IntakeViewProps {
   canFallbackOffline: boolean;
   hasSavedData: boolean;
   privacyNotice: string | null;
+  historyCount?: number;
+  onOpenHistory?: () => void;
   onMessageChange: (value: string) => void;
   onMaskPiiChange: (checked: boolean) => void;
   onSelectPreset: (preset: SamplePreset) => void;
@@ -127,6 +207,8 @@ export function IntakeView({
   canFallbackOffline,
   hasSavedData,
   privacyNotice,
+  historyCount,
+  onOpenHistory,
   onMessageChange,
   onMaskPiiChange,
   onSelectPreset,
@@ -134,6 +216,222 @@ export function IntakeView({
   onRunOfflineFallback,
   onClearLocalData,
 }: IntakeViewProps) {
+  const speechSupported = useSyncExternalStore(
+    subscribeNoop,
+    getSpeechSupportedSnapshot,
+    getSpeechSupportedServerSnapshot,
+  );
+
+  const [isListening, setIsListening] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [composerNotice, setComposerNotice] = useState<ComposerNotice | null>(
+    null,
+  );
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
+  const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const latestMessageRef = useRef(message);
+  const onMessageChangeRef = useRef(onMessageChange);
+
+  useEffect(() => {
+    latestMessageRef.current = message;
+  }, [message]);
+
+  useEffect(() => {
+    onMessageChangeRef.current = onMessageChange;
+  }, [onMessageChange]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore stop errors on unmount
+      }
+      recognitionRef.current = null;
+    };
+  }, []);
+
+  const stopDictation = () => {
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // Ignore stop errors if recognition already halted
+    }
+    recognitionRef.current = null;
+    setIsListening(false);
+  };
+
+  const handleToggleDictation = () => {
+    if (isListening) {
+      stopDictation();
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+
+    setComposerNotice(null);
+
+    try {
+      const recognition = new Ctor();
+      recognition.lang = "en-US";
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+
+      recognition.onresult = (event) => {
+        const chunks: string[] = [];
+        for (let i = 0; i < event.results.length; i += 1) {
+          const piece = event.results[i]?.[0]?.transcript?.trim();
+          if (piece) {
+            chunks.push(piece);
+          }
+        }
+        const transcript = chunks.join(" ").trim();
+        if (transcript) {
+          const current = latestMessageRef.current;
+          const separator =
+            current.trim().length > 0 ? (/\s$/.test(current) ? "" : " ") : "";
+          onMessageChangeRef.current(`${current}${separator}${transcript}`);
+          setComposerNotice({
+            tone: "success",
+            text: "Appended dictated note locally.",
+          });
+        }
+      };
+
+      recognition.onerror = () => {
+        recognitionRef.current = null;
+        setIsListening(false);
+        setComposerNotice({
+          tone: "warning",
+          text: "Voice dictation stopped — check browser microphone permission if needed.",
+        });
+      };
+
+      recognition.onend = () => {
+        recognitionRef.current = null;
+        setIsListening(false);
+      };
+
+      recognitionRef.current = recognition;
+      setIsListening(true);
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setIsListening(false);
+      setComposerNotice({
+        tone: "error",
+        text: "Unable to start browser voice dictation.",
+      });
+    }
+  };
+
+  const handleImportFile = (file: File) => {
+    if (!isSupportedThreadFile(file)) {
+      setComposerNotice({
+        tone: "error",
+        text: `Unsupported file "${file.name}". Please import a .txt, .md, or .eml thread.`,
+      });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const rawText = typeof reader.result === "string" ? reader.result : "";
+      const normalized = rawText.replace(/\r\n?/g, "\n");
+
+      if (normalized.trim().length === 0) {
+        setComposerNotice({
+          tone: "warning",
+          text: `"${file.name}" is empty — nothing was loaded.`,
+        });
+        return;
+      }
+
+      if (normalized.length > MAX_TOTAL_MESSAGE_CHARS) {
+        const sliced = normalized.slice(0, MAX_TOTAL_MESSAGE_CHARS);
+        onMessageChange(sliced);
+        setComposerNotice({
+          tone: "warning",
+          text: `Loaded "${file.name}" locally and trimmed from ${normalized.length.toLocaleString("en-US")} to ${MAX_TOTAL_MESSAGE_CHARS.toLocaleString("en-US")} characters.`,
+        });
+        return;
+      }
+
+      onMessageChange(normalized);
+      setComposerNotice({
+        tone: "success",
+        text: `Loaded "${file.name}" locally (${normalized.trim().length.toLocaleString("en-US")} chars · browser-only).`,
+      });
+    };
+
+    reader.onerror = () => {
+      setComposerNotice({
+        tone: "error",
+        text: `Could not read "${file.name}" in this browser.`,
+      });
+    };
+
+    reader.readAsText(file);
+  };
+
+  const handleFileInputChange = (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      handleImportFile(file);
+    }
+    event.target.value = "";
+  };
+
+  const handleDragEnter = (event: React.DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) {
+      return;
+    }
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragOver(true);
+  };
+
+  const handleDragOver = (event: React.DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+
+  const handleDragLeave = (event: React.DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes("Files")) {
+      return;
+    }
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) {
+      handleImportFile(file);
+    }
+  };
+
+  const handleSubmitRequest = () => {
+    if (isListening) {
+      stopDictation();
+    }
+    onSubmit();
+  };
+
   const trimmedLength = message.trim().length;
   const isTooShort = trimmedLength < MIN_TOTAL_MESSAGE_CHARS;
   const isTooLong = trimmedLength > MAX_TOTAL_MESSAGE_CHARS;
@@ -174,7 +472,7 @@ export function IntakeView({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && canSubmit) {
       event.preventDefault();
-      onSubmit();
+      handleSubmitRequest();
     }
   };
 
@@ -201,7 +499,7 @@ export function IntakeView({
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-3 sm:px-8">
           <BrandMark showSubtitle />
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {isOffline && (
               <span
                 role="status"
@@ -210,6 +508,22 @@ export function IntakeView({
                 <WifiOff className="h-3.5 w-3.5" aria-hidden="true" />
                 Offline
               </span>
+            )}
+            {onOpenHistory && (historyCount ?? 0) > 0 && (
+              <LiquidGlassButton
+                variant="glass"
+                size="sm"
+                onClick={onOpenHistory}
+                iconLeft={
+                  <History className="h-3.5 w-3.5 text-ink-secondary" />
+                }
+                className="rounded-full"
+              >
+                <span>Recent Briefs</span>
+                <span className="inline-flex min-w-5 items-center justify-center rounded-full border border-obsidian/12 bg-canvas/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-primary">
+                  <NumberTicker value={historyCount ?? 0} />
+                </span>
+              </LiquidGlassButton>
             )}
             <span className="inline-flex items-center gap-2 rounded-full border border-obsidian/10 bg-white/74 px-3 py-1.5 font-mono text-[11px] font-medium text-ink-secondary shadow-[0_1px_2px_rgba(20,21,23,0.05),inset_0_1px_0_rgba(255,255,255,0.92)] backdrop-blur-md">
               <span
@@ -346,9 +660,47 @@ export function IntakeView({
                     as="section"
                     elevated
                     borderBeam
-                    accent={isTooLong || error ? "crimson" : "emerald"}
-                    className="overflow-hidden"
+                    accent={
+                      isDragOver
+                        ? "emerald"
+                        : isTooLong || error
+                          ? "crimson"
+                          : "emerald"
+                    }
+                    onDragEnter={handleDragEnter}
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                    className={cn(
+                      "overflow-hidden transition-all duration-200",
+                      isDragOver &&
+                        "border-confirmed-text/75 ring-4 ring-emerald-500/20",
+                    )}
                   >
+                    {/* Luminous Drag-and-Drop Overlay */}
+                    <AnimatePresence>
+                      {isDragOver && (
+                        <motion.div
+                          key="dropzone-overlay"
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.16, ease: EDITORIAL_EASE }}
+                          className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2.5 rounded-[inherit] border-2 border-dashed border-confirmed-text/70 bg-confirmed-bg/92 p-6 text-center backdrop-blur-md"
+                        >
+                          <span className="flex h-12 w-12 items-center justify-center rounded-2xl border border-confirmed-border bg-white/95 text-confirmed-text shadow-[0_10px_24px_-12px_rgba(4,120,87,0.45),inset_0_1px_0_rgba(255,255,255,1)]">
+                            <FileText className="h-5 w-5" aria-hidden="true" />
+                          </span>
+                          <p className="font-serif text-2xl tracking-[-0.015em] text-confirmed-text">
+                            Drop .txt, .md, or .eml file to load
+                          </p>
+                          <p className="font-mono text-[11px] text-confirmed-text/80">
+                            Read 100% locally in your browser · never uploaded
+                          </p>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
                     {/* Document Desk Folio Bar */}
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/85 bg-gradient-to-r from-canvas/85 via-white/65 to-canvas/80 px-5 py-3 sm:px-6">
                       <label
@@ -402,6 +754,100 @@ export function IntakeView({
                         className="w-full resize-y rounded-2xl border border-border-subtle/90 bg-canvas/50 px-4 py-3.5 text-[14.5px] leading-relaxed text-ink-primary shadow-[inset_0_1px_2px_rgba(20,21,23,0.04)] placeholder:text-ink-muted/70 transition-all duration-200 focus:border-confirmed-text/50 focus:bg-white focus:outline-none focus:ring-4 focus:ring-confirmed-text/10"
                       />
 
+                      {/* Local File Import & Optional Voice Dictation Toolbar */}
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept=".txt,.md,.eml,text/plain,message/rfc822"
+                            onChange={handleFileInputChange}
+                            className="sr-only"
+                            aria-label="Import .txt, .md, or .eml client thread"
+                          />
+                          <LiquidGlassButton
+                            variant="glass"
+                            size="xs"
+                            iconLeft={<Upload className="h-3.5 w-3.5" />}
+                            onClick={() => fileInputRef.current?.click()}
+                            title="Load a .txt, .md, or .eml thread locally in your browser"
+                          >
+                            Import .txt / .eml
+                          </LiquidGlassButton>
+
+                          {speechSupported && (
+                            <LiquidGlassButton
+                              variant={isListening ? "crimson" : "glass"}
+                              size="xs"
+                              active={isListening}
+                              aria-pressed={isListening}
+                              onClick={handleToggleDictation}
+                              iconLeft={
+                                isListening ? (
+                                  <MicOff className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Mic className="h-3.5 w-3.5" />
+                                )
+                              }
+                              title="Dictate call notes using browser speech recognition"
+                            >
+                              {isListening ? "Listening..." : "Dictate"}
+                            </LiquidGlassButton>
+                          )}
+                        </div>
+
+                        <span className="hidden font-mono text-[10px] text-ink-muted/80 sm:inline">
+                          Drag &amp; drop .txt, .md, or .eml here
+                        </span>
+                      </div>
+
+                      {/* Inline Local Import / Dictation Notice */}
+                      <AnimatePresence>
+                        {composerNotice && (
+                          <motion.div
+                            key="composer-notice"
+                            role="status"
+                            aria-live="polite"
+                            initial={{ opacity: 0, y: -4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.18, ease: EDITORIAL_EASE }}
+                            className={cn(
+                              "mt-2.5 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]",
+                              composerNotice.tone === "success" &&
+                                "border-confirmed-border/90 bg-confirmed-bg/85 text-confirmed-text",
+                              composerNotice.tone === "warning" &&
+                                "border-unclear-border/90 bg-unclear-bg/90 text-unclear-text",
+                              composerNotice.tone === "error" &&
+                                "border-conflict-border/90 bg-conflict-bg/90 text-conflict-text",
+                            )}
+                          >
+                            <span className="inline-flex items-center gap-2 font-medium">
+                              {composerNotice.tone === "success" ? (
+                                <CheckCircle2
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <AlertCircle
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>{composerNotice.text}</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setComposerNotice(null)}
+                              aria-label="Dismiss notice"
+                              className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md opacity-75 transition-opacity hover:opacity-100"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+
                       {/* 21st.dev Liquid Glass Sample Preset Bar */}
                       <div
                         className="mt-4 space-y-2"
@@ -430,7 +876,10 @@ export function IntakeView({
                                 size="sm"
                                 active={isSelected}
                                 aria-pressed={isSelected}
-                                onClick={() => onSelectPreset(preset)}
+                                onClick={() => {
+                                  setComposerNotice(null);
+                                  onSelectPreset(preset);
+                                }}
                                 iconLeft={
                                   <PresetIcon
                                     className={cn(
@@ -640,7 +1089,7 @@ export function IntakeView({
                         variant="obsidian"
                         size="lg"
                         disabled={!canSubmit}
-                        onClick={onSubmit}
+                        onClick={handleSubmitRequest}
                         iconRight={
                           <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5" />
                         }

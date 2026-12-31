@@ -7,6 +7,8 @@ import {
   ClipboardList,
   Cpu,
   FileCheck2,
+  FileJson,
+  History,
   Lock,
   MessageSquareQuote,
   RefreshCw,
@@ -16,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { downloadAuditCertificate } from "@/lib/auditProof";
 import type { PendingFieldConflicts } from "@/lib/briefEditSync";
 import { cn } from "@/lib/cn";
 import type {
@@ -79,6 +82,8 @@ interface WorkspaceViewProps {
   onAddChecklistItem: (task: string) => void;
   onUpdateQuestionText: (questionId: string, nextText: string) => void;
   onSubmitFollowUp: (replyText: string) => void;
+  historyCount?: number;
+  onOpenHistory?: () => void;
 }
 
 export function WorkspaceView({
@@ -106,6 +111,8 @@ export function WorkspaceView({
   onAddChecklistItem,
   onUpdateQuestionText,
   onSubmitFollowUp,
+  historyCount,
+  onOpenHistory,
 }: WorkspaceViewProps) {
   const prefersReducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("ledger");
@@ -303,6 +310,49 @@ export function WorkspaceView({
   const showStateDiffBanner =
     analysis.turns.length >= 2 && dismissedDiffTurn !== analysis.turns.length;
 
+  const telemetry = analysis.pipelineTelemetry;
+  const telemetryBars = useMemo(() => {
+    if (!telemetry) return [];
+    const denominator = Math.max(
+      1,
+      telemetry.totalMs,
+      telemetry.gate1Ms + telemetry.passAMs + telemetry.gate3Ms + telemetry.passBMs,
+    );
+    const toWidthPct = (ms: number) =>
+      ms <= 0 ? 4 : Math.max(6, Math.min(100, Math.round((ms / denominator) * 100)));
+
+    return [
+      {
+        label: "Gate 1",
+        caption: "PII & Lint",
+        ms: telemetry.gate1Ms,
+        widthPct: toWidthPct(telemetry.gate1Ms),
+        barClass: "from-emerald-500 to-emerald-400",
+      },
+      {
+        label: "Pass A",
+        caption: "Extract",
+        ms: telemetry.passAMs,
+        widthPct: toWidthPct(telemetry.passAMs),
+        barClass: "from-[#272A30] to-[#4B505B]",
+      },
+      {
+        label: "Gate 3",
+        caption: "VerityGate",
+        ms: telemetry.gate3Ms,
+        widthPct: toWidthPct(telemetry.gate3Ms),
+        barClass: "from-amber-500 to-amber-400",
+      },
+      {
+        label: "Pass B",
+        caption: "Entailment",
+        ms: telemetry.passBMs,
+        widthPct: toWidthPct(telemetry.passBMs),
+        barClass: "from-indigo-500 to-indigo-400",
+      },
+    ];
+  }, [telemetry]);
+
   const ReadinessIcon = readinessGate.icon;
   const activeTabLabel =
     activeTab === "ledger"
@@ -320,7 +370,7 @@ export function WorkspaceView({
       />
 
       {/* Refractive Liquid Glass Floating Top Bar */}
-      <header className="liquid-glass-topbar">
+      <header className="liquid-glass-topbar no-print">
         <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 sm:px-6">
           <div className="flex items-center gap-2.5 sm:gap-3">
             <BrandMark />
@@ -338,6 +388,21 @@ export function WorkspaceView({
             >
               New Message
             </LiquidGlassButton>
+
+            {onOpenHistory && (historyCount ?? 0) > 0 ? (
+              <LiquidGlassButton
+                variant="glass"
+                size="sm"
+                onClick={onOpenHistory}
+                iconLeft={<History className="h-3.5 w-3.5" />}
+                title="Open saved local briefs"
+              >
+                <span>Briefs</span>
+                <span className="inline-flex min-w-4.5 items-center justify-center rounded-full border border-obsidian/12 bg-canvas/90 px-1.5 font-mono text-[10px] font-semibold text-ink-primary">
+                  <NumberTicker value={historyCount ?? 0} />
+                </span>
+              </LiquidGlassButton>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -415,7 +480,7 @@ export function WorkspaceView({
                         ? { duration: 0.01 }
                         : EDITORIAL_SPRING
                     }
-                    className="liquid-glass-surface fixed left-4 right-4 top-16 z-50 max-w-[calc(100vw-2rem)] rounded-2xl bg-white/94 p-4 sm:absolute sm:left-auto sm:right-0 sm:top-11 sm:w-[21.5rem]"
+                    className="liquid-glass-surface fixed left-4 right-4 top-16 z-50 max-h-[calc(100vh-5.5rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl bg-white/94 p-4 sm:absolute sm:left-auto sm:right-0 sm:top-11 sm:w-[23rem]"
                   >
                     <div className="flex items-center justify-between gap-2 border-b border-border-subtle/80 pb-2.5">
                       <div className="flex items-center gap-1.5">
@@ -541,6 +606,58 @@ export function WorkspaceView({
                           </div>
                         </dl>
                       </div>
+
+                      {/* Four-Gate Timing Breakdown */}
+                      {telemetry ? (
+                        <div className="rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-ink-muted">
+                              Four-Gate Timing
+                            </p>
+                            <span
+                              title={`Extract: ${telemetry.extractModel} · Verify: ${telemetry.verifyModel}`}
+                              className="max-w-[11rem] truncate rounded-full border border-obsidian/10 bg-white/90 px-2 py-0.5 font-mono text-[9.5px] font-medium text-ink-secondary shadow-[inset_0_1px_0_rgba(255,255,255,0.95)]"
+                            >
+                              {telemetry.extractModel}
+                            </span>
+                          </div>
+
+                          <div className="mt-2 space-y-1.5">
+                            {telemetryBars.map((gate) => (
+                              <div
+                                key={gate.label}
+                                className="grid grid-cols-[4.5rem_1fr_3.5rem] items-center gap-2"
+                              >
+                                <span className="font-mono text-[10px] font-medium text-ink-secondary">
+                                  {gate.label}
+                                </span>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-obsidian/8 shadow-[inset_0_1px_2px_rgba(20,21,23,0.08)]">
+                                  <div
+                                    className={cn(
+                                      "h-full rounded-full bg-gradient-to-r transition-[width] duration-300",
+                                      gate.barClass,
+                                    )}
+                                    style={{ width: `${gate.widthPct}%` }}
+                                    title={`${gate.label} (${gate.caption}): ${gate.ms} ms`}
+                                  />
+                                </div>
+                                <span className="text-right font-mono text-[10px] font-semibold tabular-nums text-ink-primary">
+                                  {gate.ms} ms
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+
+                          <div className="mt-2 flex items-center justify-between border-t border-border-subtle/75 pt-1.5">
+                            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-secondary">
+                              Total
+                            </span>
+                            <span className="font-mono text-[11px] font-bold tabular-nums text-confirmed-text">
+                              {telemetry.totalMs} ms
+                            </span>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
 
                     {analysis.mode === "deterministic_fallback" && (
@@ -564,7 +681,19 @@ export function WorkspaceView({
                       </div>
                     )}
 
-                    <div className="mt-3 border-t border-border-subtle/80 pt-3">
+                    <div className="mt-3 space-y-2 border-t border-border-subtle/80 pt-3">
+                      <LiquidGlassButton
+                        variant="glass"
+                        size="xs"
+                        fullWidth
+                        onClick={() => downloadAuditCertificate(analysis)}
+                        iconLeft={
+                          <FileJson className="h-3.5 w-3.5 text-confirmed-text" />
+                        }
+                      >
+                        Download Audit Proof (.json)
+                      </LiquidGlassButton>
+
                       <LiquidGlassButton
                         variant="glass"
                         size="sm"
@@ -603,51 +732,55 @@ export function WorkspaceView({
         />
       </header>
 
-      <main className="relative z-10 mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 sm:px-6 lg:py-7">
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-7">
+      <main className="relative z-10 mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 sm:px-6 lg:py-7 print:max-w-none print:p-0">
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-7 print:block">
           {/* Left Pane (5 cols): Sticky Client Transcript */}
-          <SourceMessagePane
-            turns={analysis.turns}
-            items={analysis.items}
-            lintSmells={analysis.lintSmells}
-            injectionAttemptDetected={
-              analysis.auditMetrics.injectionAttemptDetected
-            }
-            activeItemId={activeItemId}
-            hoveredItemId={hoveredItemId}
-            syncOrigin={syncOrigin}
-            scrollSignal={scrollSignal}
-            onSelectItemFromSource={handleSelectItemFromSource}
-            onJumpToClarificationLoop={handleJumpToClarificationLoop}
-          />
+          <div className="no-print lg:col-span-5 lg:sticky lg:top-20 lg:self-start">
+            <SourceMessagePane
+              turns={analysis.turns}
+              items={analysis.items}
+              lintSmells={analysis.lintSmells}
+              injectionAttemptDetected={
+                analysis.auditMetrics.injectionAttemptDetected
+              }
+              activeItemId={activeItemId}
+              hoveredItemId={hoveredItemId}
+              syncOrigin={syncOrigin}
+              scrollSignal={scrollSignal}
+              onSelectItemFromSource={handleSelectItemFromSource}
+              onJumpToClarificationLoop={handleJumpToClarificationLoop}
+            />
+          </div>
 
           {/* Right Pane (7 cols): Natural 1-2-3 Freelancer Tabs */}
-          <section className="space-y-5 lg:col-span-7">
-            <AnimatePresence initial={false}>
-              {showStateDiffBanner && (
-                <StateDiffBanner
-                  key={`state-diff-turn-${analysis.turns.length}`}
-                  turnCount={analysis.turns.length}
-                  stateTransitions={analysis.stateTransitions}
-                  previousItems={previousItems}
-                  currentItems={analysis.items}
-                  previousDecisionDebt={previousDecisionDebt}
-                  currentDecisionDebt={analysis.decisionDebt}
-                  onDismiss={() => setDismissedDiffTurn(analysis.turns.length)}
-                  onSelectItem={handleSelectItemFromDiff}
-                />
-              )}
-            </AnimatePresence>
+          <section className="space-y-5 lg:col-span-7 print:col-span-12 print:space-y-0">
+            <div className="no-print space-y-5">
+              <AnimatePresence initial={false}>
+                {showStateDiffBanner && (
+                  <StateDiffBanner
+                    key={`state-diff-turn-${analysis.turns.length}`}
+                    turnCount={analysis.turns.length}
+                    stateTransitions={analysis.stateTransitions}
+                    previousItems={previousItems}
+                    currentItems={analysis.items}
+                    previousDecisionDebt={previousDecisionDebt}
+                    currentDecisionDebt={analysis.decisionDebt}
+                    onDismiss={() => setDismissedDiffTurn(analysis.turns.length)}
+                    onSelectItem={handleSelectItemFromDiff}
+                  />
+                )}
+              </AnimatePresence>
 
-            <SlidingGlassTabs
-              items={workspaceTabs}
-              value={activeTab}
-              onChange={setActiveTab}
-              layoutId="workspace-main-tabs"
-              ariaLabel="Workspace sections"
-              variant="dock"
-              className="grid w-full grid-cols-1 gap-1 sm:grid-cols-3 [&>button]:w-full [&>button]:justify-center"
-            />
+              <SlidingGlassTabs
+                items={workspaceTabs}
+                value={activeTab}
+                onChange={setActiveTab}
+                layoutId="workspace-main-tabs"
+                ariaLabel="Workspace sections"
+                variant="dock"
+                className="grid w-full grid-cols-1 gap-1 sm:grid-cols-3 [&>button]:w-full [&>button]:justify-center"
+              />
+            </div>
 
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
@@ -721,7 +854,7 @@ export function WorkspaceView({
       </main>
 
       {/* Quiet Archival Privacy Footer */}
-      <footer className="relative z-10 border-t border-border-subtle/80 bg-canvas/85 backdrop-blur-sm">
+      <footer className="no-print relative z-10 border-t border-border-subtle/80 bg-canvas/85 backdrop-blur-sm">
         <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-ink-muted sm:px-6">
           <span className="inline-flex items-center gap-1.5">
             <Lock

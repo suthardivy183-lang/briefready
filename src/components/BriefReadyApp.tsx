@@ -1,9 +1,16 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { SamplePreset } from "@/data/samples";
-import { useBriefPersistence } from "@/hooks/useBriefPersistence";
+import {
+  useBriefHistory,
+  type SavedBriefEntry,
+} from "@/hooks/useBriefHistory";
+import {
+  useBriefPersistence,
+  type BriefSessionState,
+} from "@/hooks/useBriefPersistence";
 import {
   applyBriefFieldEdit,
   applyLedgerItemUpdate,
@@ -15,10 +22,21 @@ import {
   BriefAnalysisResponseSchema,
   type EvidenceItem,
 } from "@/types/brief";
+import { BriefHistoryDrawer } from "@/components/BriefHistoryDrawer";
 import type { EditableScalarBriefKey } from "@/components/DraftBriefTab";
 import { IntakeView } from "@/components/IntakeView";
 import { WorkspaceView } from "@/components/WorkspaceView";
 import { EDITORIAL_EASE } from "@/components/ui";
+
+function createBriefId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return `brief-${crypto.randomUUID()}`;
+  }
+  return `brief-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 function subscribeOnlineStatus(callback: () => void): () => void {
   if (typeof window === "undefined") {
@@ -44,6 +62,7 @@ export function BriefReadyApp() {
   const prefersReducedMotion = useReducedMotion();
   const { session, hasSavedData, updateSession, clearLocalData } =
     useBriefPersistence();
+  const { entries, saveBrief, deleteBrief, clearHistory } = useBriefHistory();
   const isOnline = useSyncExternalStore(
     subscribeOnlineStatus,
     getOnlineSnapshot,
@@ -51,6 +70,8 @@ export function BriefReadyApp() {
   );
   const isOffline = !isOnline;
 
+  const [activeBriefId, setActiveBriefId] = useState<string | null>(null);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const [canFallbackOffline, setCanFallbackOffline] = useState(false);
@@ -59,6 +80,60 @@ export function BriefReadyApp() {
   const [followUpError, setFollowUpError] = useState<string | null>(null);
   const [privacyNotice, setPrivacyNotice] = useState<string | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
+
+  // Match restored active session to its history entry after reload so Turn 2+ updates in-place
+  const resolvedActiveBriefId = useMemo(() => {
+    if (activeBriefId !== null) {
+      return activeBriefId;
+    }
+    if (!session.analysis) {
+      return null;
+    }
+    const activeTurnOne = session.analysis.turns[0];
+    if (!activeTurnOne) {
+      return null;
+    }
+    const matched = entries.find((entry) => {
+      const entryTurnOne = entry.session.analysis?.turns[0];
+      return (
+        entryTurnOne?.timestamp === activeTurnOne.timestamp &&
+        entryTurnOne?.rawText === activeTurnOne.rawText
+      );
+    });
+    return matched?.id ?? null;
+  }, [activeBriefId, entries, session.analysis]);
+
+  const allocateFreshBriefId = (): string => {
+    if (
+      activeBriefId !== null &&
+      !entries.some((entry) => entry.id === activeBriefId)
+    ) {
+      return activeBriefId;
+    }
+    return createBriefId();
+  };
+
+  const updateSessionAndSaveHistory = (
+    updater: (prev: BriefSessionState) => BriefSessionState,
+    explicitBriefId?: string,
+  ) => {
+    let nextSnapshot: BriefSessionState | null = null;
+    updateSession((prev) => {
+      const next = updater(prev);
+      nextSnapshot = next;
+      return next;
+    });
+
+    const resolvedSnapshot = nextSnapshot as BriefSessionState | null;
+    if (resolvedSnapshot?.analysis) {
+      const targetId =
+        explicitBriefId ?? resolvedActiveBriefId ?? createBriefId();
+      if (targetId !== activeBriefId) {
+        setActiveBriefId(targetId);
+      }
+      saveBrief(targetId, resolvedSnapshot);
+    }
+  };
 
   const humanEditedSet = new Set(session.humanEditedIds);
   const editedBriefSet = new Set(session.editedBriefFields);
@@ -82,19 +157,23 @@ export function BriefReadyApp() {
         "Network offline — analyzed locally in your browser with full Gate 1 & Gate 3 verification.",
     });
 
-    updateSession((prev) => ({
-      ...prev,
-      message: outgoingMessage,
-      analysis: offlineResult,
-      previousDecisionDebt: null,
-      previousItems: [],
-      previousQuestions: [],
-      questionHistory: [],
-      humanEditedIds: [],
-      editedBriefFields: [],
-      manuallyConfirmedFields: [],
-      pendingFieldConflicts: {},
-    }));
+    const nextBriefId = allocateFreshBriefId();
+    updateSessionAndSaveHistory(
+      (prev) => ({
+        ...prev,
+        message: outgoingMessage,
+        analysis: offlineResult,
+        previousDecisionDebt: null,
+        previousItems: [],
+        previousQuestions: [],
+        questionHistory: [],
+        humanEditedIds: [],
+        editedBriefFields: [],
+        manuallyConfirmedFields: [],
+        pendingFieldConflicts: {},
+      }),
+      nextBriefId,
+    );
     setIntakeError(null);
     setCanFallbackOffline(false);
     setFollowUpError(null);
@@ -143,19 +222,23 @@ export function BriefReadyApp() {
       }
 
       const validated = BriefAnalysisResponseSchema.parse(payload);
-      updateSession((prev) => ({
-        ...prev,
-        message: outgoingMessage,
-        analysis: validated,
-        previousDecisionDebt: null,
-        previousItems: [],
-        previousQuestions: [],
-        questionHistory: [],
-        humanEditedIds: [],
-        editedBriefFields: [],
-        manuallyConfirmedFields: [],
-        pendingFieldConflicts: {},
-      }));
+      const nextBriefId = allocateFreshBriefId();
+      updateSessionAndSaveHistory(
+        (prev) => ({
+          ...prev,
+          message: outgoingMessage,
+          analysis: validated,
+          previousDecisionDebt: null,
+          previousItems: [],
+          previousQuestions: [],
+          questionHistory: [],
+          humanEditedIds: [],
+          editedBriefFields: [],
+          manuallyConfirmedFields: [],
+          pendingFieldConflicts: {},
+        }),
+        nextBriefId,
+      );
       setFollowUpError(null);
       setLiveAnnouncement(
         `Analysis complete: ${validated.auditMetrics.totalConfirmed} confirmed requirements and ${validated.decisionDebt.estimationBlockers} estimation blockers detected.`,
@@ -206,7 +289,7 @@ export function BriefReadyApp() {
         fallbackNotice:
           "Network offline — Turn re-verified locally in your browser with full Gate 1 & Gate 3 verification.",
       });
-      updateSession((prev) => {
+      updateSessionAndSaveHistory((prev) => {
         if (!prev.analysis) return prev;
         const reconciled = reconcileHumanEditsAfterFollowUp({
           priorAnalysis: prev.analysis,
@@ -258,7 +341,7 @@ export function BriefReadyApp() {
       }
 
       const validated = BriefAnalysisResponseSchema.parse(payload);
-      updateSession((prev) => {
+      updateSessionAndSaveHistory((prev) => {
         if (!prev.analysis) return prev;
         const reconciled = reconcileHumanEditsAfterFollowUp({
           priorAnalysis: prev.analysis,
@@ -293,7 +376,7 @@ export function BriefReadyApp() {
         fallbackNotice:
           "Connection interrupted — Turn re-verified locally using Offline Deterministic Mode.",
       });
-      updateSession((prev) => {
+      updateSessionAndSaveHistory((prev) => {
         if (!prev.analysis) return prev;
         const reconciled = reconcileHumanEditsAfterFollowUp({
           priorAnalysis: prev.analysis,
@@ -346,7 +429,7 @@ export function BriefReadyApp() {
       });
       if (!response.ok) return;
       const validated = BriefAnalysisResponseSchema.parse(await response.json());
-      updateSession((prev) => ({
+      updateSessionAndSaveHistory((prev) => ({
         ...prev,
         analysis: validated,
       }));
@@ -363,7 +446,7 @@ export function BriefReadyApp() {
   };
 
   const handleUpdateItem = (itemId: string, updates: Partial<EvidenceItem>) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       const synced = applyLedgerItemUpdate({
         analysis: prev.analysis,
@@ -385,7 +468,7 @@ export function BriefReadyApp() {
     value: string,
     wasPreviouslyTbc: boolean,
   ) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       const synced = applyBriefFieldEdit({
         analysis: prev.analysis,
@@ -415,7 +498,7 @@ export function BriefReadyApp() {
     key: EditableScalarBriefKey,
     action: "apply_client" | "keep_mine",
   ) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       const clientValue = prev.pendingFieldConflicts[key];
       const nextConflicts = { ...prev.pendingFieldConflicts };
@@ -447,7 +530,7 @@ export function BriefReadyApp() {
   };
 
   const handleUpdateConstraints = (constraints: string[]) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       return {
         ...prev,
@@ -463,7 +546,7 @@ export function BriefReadyApp() {
   };
 
   const handleUpdateExclusions = (exclusions: string[]) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       return {
         ...prev,
@@ -479,7 +562,7 @@ export function BriefReadyApp() {
   };
 
   const handleToggleChecklistItem = (id: string) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       return {
         ...prev,
@@ -494,7 +577,7 @@ export function BriefReadyApp() {
   };
 
   const handleUpdateChecklistTask = (id: string, task: string) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       return {
         ...prev,
@@ -509,7 +592,7 @@ export function BriefReadyApp() {
   };
 
   const handleDeleteChecklistItem = (id: string) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       return {
         ...prev,
@@ -522,7 +605,7 @@ export function BriefReadyApp() {
   };
 
   const handleAddChecklistItem = (task: string) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       const nextItem = {
         id: `chk-custom-${Date.now()}`,
@@ -543,7 +626,7 @@ export function BriefReadyApp() {
   };
 
   const handleUpdateQuestionText = (questionId: string, nextText: string) => {
-    updateSession((prev) => {
+    updateSessionAndSaveHistory((prev) => {
       if (!prev.analysis) return prev;
       return {
         ...prev,
@@ -559,7 +642,15 @@ export function BriefReadyApp() {
     });
   };
 
+  const ensureCurrentAnalysisSaved = () => {
+    if (session.analysis && !resolvedActiveBriefId) {
+      saveBrief(createBriefId(), session);
+    }
+  };
+
   const handleReset = () => {
+    ensureCurrentAnalysisSaved();
+    setActiveBriefId(createBriefId());
     updateSession((prev) => ({
       ...prev,
       analysis: null,
@@ -577,13 +668,64 @@ export function BriefReadyApp() {
     setFollowUpError(null);
   };
 
+  const handleNewBriefFromDrawer = () => {
+    ensureCurrentAnalysisSaved();
+    setActiveBriefId(createBriefId());
+    setIsHistoryOpen(false);
+    updateSession((prev) => ({
+      ...prev,
+      message: "",
+      analysis: null,
+      previousDecisionDebt: null,
+      previousItems: [],
+      previousQuestions: [],
+      questionHistory: [],
+      humanEditedIds: [],
+      editedBriefFields: [],
+      manuallyConfirmedFields: [],
+      pendingFieldConflicts: {},
+    }));
+    setIntakeError(null);
+    setCanFallbackOffline(false);
+    setFollowUpError(null);
+    setPrivacyNotice(null);
+    setLiveAnnouncement("Started a new brief in Intake.");
+  };
+
+  const handleSelectHistoryEntry = (entry: SavedBriefEntry) => {
+    updateSession(() => entry.session);
+    setActiveBriefId(entry.id);
+    setIsHistoryOpen(false);
+    setIntakeError(null);
+    setCanFallbackOffline(false);
+    setFollowUpError(null);
+    setPrivacyNotice(null);
+    setLiveAnnouncement(`Loaded saved brief: ${entry.title}.`);
+  };
+
+  const handleDeleteHistoryEntry = (id: string) => {
+    const target = entries.find((entry) => entry.id === id);
+    deleteBrief(id);
+    if (id === resolvedActiveBriefId) {
+      setActiveBriefId(createBriefId());
+    }
+    setLiveAnnouncement(
+      target
+        ? `Removed "${target.title}" from local brief history.`
+        : "Removed brief from local history.",
+    );
+  };
+
   const handleClearLocalData = () => {
     clearLocalData();
+    clearHistory();
+    setActiveBriefId(null);
+    setIsHistoryOpen(false);
     setIntakeError(null);
     setCanFallbackOffline(false);
     setFollowUpError(null);
     const clearedMsg =
-      "All local BriefReady session data has been wiped from this browser.";
+      "All local BriefReady session data and saved brief history have been wiped from this browser.";
     setPrivacyNotice(clearedMsg);
     setLiveAnnouncement(clearedMsg);
   };
@@ -617,6 +759,8 @@ export function BriefReadyApp() {
               isSubmittingFollowUp={isSubmittingFollowUp}
               isRetryingLiveAi={isRetryingLiveAi}
               followUpError={followUpError}
+              historyCount={entries.length}
+              onOpenHistory={() => setIsHistoryOpen(true)}
               onReset={handleReset}
               onClearLocalData={handleClearLocalData}
               onRetryLiveAi={handleRetryLiveAi}
@@ -651,8 +795,10 @@ export function BriefReadyApp() {
               isOffline={isOffline}
               error={intakeError}
               canFallbackOffline={canFallbackOffline}
-              hasSavedData={hasSavedData}
+              hasSavedData={hasSavedData || entries.length > 0}
               privacyNotice={privacyNotice}
+              historyCount={entries.length}
+              onOpenHistory={() => setIsHistoryOpen(true)}
               onMessageChange={(val) => {
                 updateSession((prev) => ({ ...prev, message: val }));
                 if (intakeError) {
@@ -672,6 +818,17 @@ export function BriefReadyApp() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <BriefHistoryDrawer
+        isOpen={isHistoryOpen}
+        entries={entries}
+        activeBriefId={session.analysis ? resolvedActiveBriefId : null}
+        onClose={() => setIsHistoryOpen(false)}
+        onSelectEntry={handleSelectHistoryEntry}
+        onDeleteEntry={handleDeleteHistoryEntry}
+        onNewBrief={handleNewBriefFromDrawer}
+        onClearAll={handleClearLocalData}
+      />
     </>
   );
 }
