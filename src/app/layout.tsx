@@ -5,6 +5,7 @@ import {
   Plus_Jakarta_Sans,
 } from "next/font/google";
 import "./globals.css";
+import { MotionProvider } from "@/components/ui/MotionPrimitives";
 
 const instrumentSerif = Instrument_Serif({
   subsets: ["latin"],
@@ -63,7 +64,7 @@ export default function RootLayout({
       className={`${instrumentSerif.variable} ${plusJakartaSans.variable} ${ibmPlexMono.variable}`}
     >
       <body className="min-h-screen bg-canvas font-sans text-ink-primary antialiased selection:bg-confirmed-bg selection:text-confirmed-text">
-        {children}
+        <MotionProvider>{children}</MotionProvider>
       </body>
     </html>
   );

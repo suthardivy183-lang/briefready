@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -12,7 +12,15 @@ import {
   Smartphone,
   X,
 } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { cn } from "@/lib/cn";
 import type { ClientQuestion, QuestionTier } from "@/types/brief";
+import {
+  EDITORIAL_EASE,
+  EDITORIAL_SPRING,
+  LiquidGlassButton,
+  NumberTicker,
+} from "@/components/ui";
 
 const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
 
@@ -57,20 +65,35 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
+function subscribeNoop(): () => void {
+  return () => {};
+}
+
+function getSpeechSupportedSnapshot(): boolean {
+  return getSpeechRecognitionCtor() !== null;
+}
+
+function getSpeechSupportedServerSnapshot(): boolean {
+  return false;
+}
+
 const TIER_PILL: Readonly<
-  Record<QuestionTier, { label: string; className: string }>
+  Record<QuestionTier, { label: string; className: string; dotClass: string }>
 > = {
   blocker: {
     label: "Ask Before Starting",
-    className: "border-conflict-border bg-conflict-bg text-conflict-text",
+    className: "border-conflict-border/90 bg-conflict-bg/90 text-conflict-text",
+    dotClass: "bg-conflict-text",
   },
   important: {
     label: "Clarify Soon",
-    className: "border-unclear-border bg-unclear-bg text-unclear-text",
+    className: "border-unclear-border/90 bg-unclear-bg/90 text-unclear-text",
+    dotClass: "bg-unclear-text",
   },
   design: {
     label: "Design Alignment",
-    className: "border-border-strong bg-surface-subtle text-ink-secondary",
+    className: "border-border-strong/80 bg-surface-subtle/90 text-ink-secondary",
+    dotClass: "bg-ink-secondary",
   },
 };
 
@@ -184,6 +207,9 @@ interface ClientMicroCardModalProps {
   onSubmitCompiledReply: (compiledReply: string) => void;
 }
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function ClientMicroCardModal({
   isOpen,
   questions,
@@ -195,9 +221,14 @@ export function ClientMicroCardModal({
   const questionsSignature = cappedQuestions
     .map((q) => `${q.id}:${q.question}`)
     .join("|");
-  const [stepState, setStepState] = useState<{ sig: string; index: number }>({
+  const [stepState, setStepState] = useState<{
+    sig: string;
+    index: number;
+    direction: 1 | -1;
+  }>({
     sig: questionsSignature,
     index: 0,
+    direction: 1,
   });
   const [answersState, setAnswersState] = useState<{
     sig: string;
@@ -205,13 +236,24 @@ export function ClientMicroCardModal({
   }>({ sig: questionsSignature, map: {} });
   const [isListening, setIsListening] = useState(false);
 
+  const prefersReducedMotion = useReducedMotion();
+  const speechSupported = useSyncExternalStore(
+    subscribeNoop,
+    getSpeechSupportedSnapshot,
+    getSpeechSupportedServerSnapshot,
+  );
+
   const stepIndex =
     stepState.sig === questionsSignature ? stepState.index : 0;
+  const slideDirection =
+    stepState.sig === questionsSignature ? stepState.direction : 1;
   const answers =
     answersState.sig === questionsSignature ? answersState.map : {};
 
-  const setStepIndex = (next: number) =>
-    setStepState({ sig: questionsSignature, index: next });
+  const setStepIndex = (next: number) => {
+    const dir: 1 | -1 = next >= stepIndex ? 1 : -1;
+    setStepState({ sig: questionsSignature, index: next, direction: dir });
+  };
   const setAnswers = (
     updater: (
       prev: Record<string, MicroCardAnswer>,
@@ -224,8 +266,6 @@ export function ClientMicroCardModal({
 
   const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const speechSupported =
-    typeof window !== "undefined" && getSpeechRecognitionCtor() !== null;
 
   const stopDictation = () => {
     try {
@@ -246,14 +286,39 @@ export function ClientMicroCardModal({
       if (event.key === "Escape") {
         stopDictation();
         onClose();
+        return;
+      }
+
+      if (event.key === "Tab" && dialogRef.current) {
+        const focusables = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+        );
+        if (focusables.length === 0) return;
+
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement as HTMLElement | null;
+
+        if (event.shiftKey) {
+          if (!active || active === first || !dialogRef.current.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !dialogRef.current.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
 
     const previousActive = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
+    const rafId = window.requestAnimationFrame(() => {
+      dialogRef.current?.focus();
+    });
 
     document.addEventListener("keydown", handleKeyDown);
     return () => {
+      window.cancelAnimationFrame(rafId);
       document.removeEventListener("keydown", handleKeyDown);
       try {
         recognitionRef.current?.stop();
@@ -265,16 +330,18 @@ export function ClientMicroCardModal({
     };
   }, [isOpen, onClose]);
 
-  if (!isOpen || cappedQuestions.length === 0) {
-    return null;
-  }
-
-  const safeIndex = Math.min(stepIndex, cappedQuestions.length - 1);
-  const currentQuestion = cappedQuestions[safeIndex]!;
-  const currentAnswer: MicroCardAnswer = answers[currentQuestion.id] ?? {
-    selectedOption: null,
-    customNote: "",
-  };
+  const shouldRender = isOpen && cappedQuestions.length > 0;
+  const safeIndex = Math.min(
+    stepIndex,
+    Math.max(0, cappedQuestions.length - 1),
+  );
+  const currentQuestion = cappedQuestions[safeIndex];
+  const currentAnswer: MicroCardAnswer = currentQuestion
+    ? (answers[currentQuestion.id] ?? {
+        selectedOption: null,
+        customNote: "",
+      })
+    : { selectedOption: null, customNote: "" };
 
   const answeredCount = cappedQuestions.filter((q) => {
     const a = answers[q.id];
@@ -284,9 +351,14 @@ export function ClientMicroCardModal({
   const compiledPreview = compileMicroCardAnswers(cappedQuestions, answers);
   const canSubmit = compiledPreview.trim().length >= 10 && !isSubmitting;
   const isLastStep = safeIndex === cappedQuestions.length - 1;
-  const tierMeta = TIER_PILL[currentQuestion.tier];
+  const progressPct =
+    cappedQuestions.length > 0
+      ? ((safeIndex + 1) / cappedQuestions.length) * 100
+      : 0;
+  const tierMeta = currentQuestion ? TIER_PILL[currentQuestion.tier] : null;
 
   const handleSelectOption = (option: string) => {
+    if (!currentQuestion) return;
     setAnswers((prev) => {
       const existing = prev[currentQuestion.id] ?? {
         selectedOption: null,
@@ -303,6 +375,7 @@ export function ClientMicroCardModal({
   };
 
   const handleCustomNoteChange = (value: string) => {
+    if (!currentQuestion) return;
     setAnswers((prev) => {
       const existing = prev[currentQuestion.id] ?? {
         selectedOption: null,
@@ -319,6 +392,7 @@ export function ClientMicroCardModal({
   };
 
   const handleToggleDictation = () => {
+    if (!currentQuestion) return;
     if (isListening) {
       stopDictation();
       return;
@@ -326,6 +400,8 @@ export function ClientMicroCardModal({
 
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) return;
+
+    const targetQuestionId = currentQuestion.id;
 
     try {
       const recognition = new Ctor();
@@ -337,7 +413,7 @@ export function ClientMicroCardModal({
         const transcript = event.results[0]?.[0]?.transcript?.trim();
         if (transcript) {
           setAnswers((prev) => {
-            const existing = prev[currentQuestion.id] ?? {
+            const existing = prev[targetQuestionId] ?? {
               selectedOption: null,
               customNote: "",
             };
@@ -346,7 +422,7 @@ export function ClientMicroCardModal({
               : transcript;
             return {
               ...prev,
-              [currentQuestion.id]: {
+              [targetQuestionId]: {
                 ...existing,
                 customNote: combined,
               },
@@ -388,229 +464,353 @@ export function ClientMicroCardModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Client Quick-Reply Micro-Card Preview"
-      onClick={() => {
-        stopDictation();
-        onClose();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        className="w-full max-w-md overflow-hidden rounded-3xl border border-border-subtle bg-surface shadow-2xl focus:outline-none"
-        onClick={(event) => event.stopPropagation()}
-      >
-        {/* Mobile-friendly Passwordless Header */}
-        <div className="flex items-center justify-between border-b border-border-subtle bg-canvas/90 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-confirmed-border bg-confirmed-bg text-confirmed-text">
-              <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
-            </span>
-            <div>
-              <p className="text-xs font-semibold text-ink-primary">
-                Client Quick-Reply Card
-              </p>
-              <p className="font-mono text-[10px] text-ink-muted">
-                Zero-login preview · {answeredCount}/{cappedQuestions.length}{" "}
-                answered
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              stopDictation();
-              onClose();
+    <AnimatePresence>
+      {shouldRender && currentQuestion && tierMeta ? (
+        <motion.div
+          key="micro-card-modal-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: prefersReducedMotion ? 0.01 : 0.2, ease: EDITORIAL_EASE }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F1115]/48 p-4 backdrop-blur-md"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Client Quick-Reply Micro-Card Preview"
+          onClick={() => {
+            stopDictation();
+            onClose();
+          }}
+        >
+          <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
+            initial={{
+              opacity: 0,
+              scale: prefersReducedMotion ? 1 : 0.94,
+              y: prefersReducedMotion ? 0 : 18,
             }}
-            aria-label="Close client preview modal"
-            className="cursor-pointer rounded-lg p-1.5 text-ink-muted hover:bg-surface-subtle hover:text-ink-primary"
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{
+              opacity: 0,
+              scale: prefersReducedMotion ? 1 : 0.96,
+              y: prefersReducedMotion ? 0 : 12,
+            }}
+            transition={prefersReducedMotion ? { duration: 0.01 } : EDITORIAL_SPRING}
+            className="relative isolate w-full max-w-md overflow-hidden rounded-3xl border border-white/65 bg-white/92 shadow-[0_2px_6px_rgba(20,21,23,0.1),0_32px_72px_-20px_rgba(12,14,18,0.48),inset_0_1px_1.5px_rgba(255,255,255,0.98)] backdrop-blur-2xl focus:outline-none"
+            onClick={(event) => event.stopPropagation()}
           >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+            {/* Top Apple-Tahoe Specular White Caustic Rim */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-10 top-0 z-20 h-px bg-gradient-to-r from-transparent via-white to-transparent"
+            />
 
-        {/* Step Indicator Dots */}
-        <div className="flex items-center justify-between border-b border-border-subtle/70 px-5 py-2.5">
-          <span className="font-mono text-[11px] font-medium text-ink-muted">
-            Decision {safeIndex + 1} of {cappedQuestions.length}
-          </span>
-          <div className="flex items-center gap-1.5">
-            {cappedQuestions.map((q, idx) => {
-              const a = answers[q.id];
-              const isAnswered = Boolean(
-                a && (a.selectedOption || a.customNote.trim().length > 0),
-              );
-              const isCurrent = idx === safeIndex;
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  onClick={() => handleStepChange(idx)}
-                  aria-label={`Jump to decision ${idx + 1}`}
-                  className={`h-2 cursor-pointer rounded-full transition-all ${
-                    isCurrent
-                      ? "w-6 bg-slate-900"
-                      : isAnswered
-                        ? "w-2 bg-emerald-500"
-                        : "w-2 bg-slate-300"
-                  }`}
+            {/* Liquid Glass Mobile-Friendly Header */}
+            <div className="flex items-center justify-between border-b border-border-subtle/80 bg-gradient-to-b from-canvas/85 to-canvas/60 px-5 py-3.5">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-confirmed-border/90 bg-gradient-to-b from-white to-confirmed-bg text-confirmed-text shadow-[0_2px_6px_rgba(4,120,87,0.12),inset_0_1px_0_rgba(255,255,255,0.95)]">
+                  <Smartphone className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="text-xs font-semibold tracking-[-0.01em] text-ink-primary">
+                    Client Quick-Reply Card
+                  </p>
+                  <p className="font-mono text-[10px] text-ink-muted">
+                    Zero-login preview ·{" "}
+                    <NumberTicker
+                      value={answeredCount}
+                      className="font-semibold text-confirmed-text"
+                    />
+                    /{cappedQuestions.length} answered
+                  </p>
+                </div>
+              </div>
+
+              <LiquidGlassButton
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  stopDictation();
+                  onClose();
+                }}
+                aria-label="Close client preview modal"
+                className="h-8 w-8 rounded-full p-0"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </LiquidGlassButton>
+            </div>
+
+            {/* Liquid Glass Step Progress Bar & Interactive Dots */}
+            <div className="border-b border-border-subtle/70 bg-white/60">
+              <div className="h-1 w-full overflow-hidden bg-obsidian/[0.06]">
+                <motion.div
+                  className="h-full rounded-r-full bg-gradient-to-r from-obsidian via-obsidian to-emerald-600"
+                  initial={false}
+                  animate={{ width: `${progressPct}%` }}
+                  transition={
+                    prefersReducedMotion ? { duration: 0.01 } : EDITORIAL_SPRING
+                  }
                 />
-              );
-            })}
-          </div>
-        </div>
+              </div>
 
-        {/* Active Single-Decision Card Body */}
-        <div className="space-y-4 p-5">
-          <span
-            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${tierMeta.className}`}
-          >
-            {tierMeta.label}
-          </span>
+              <div className="flex items-center justify-between px-5 py-2.5">
+                <span className="font-mono text-[11px] font-medium text-ink-muted">
+                  Decision {safeIndex + 1} of {cappedQuestions.length}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {cappedQuestions.map((q, idx) => {
+                    const a = answers[q.id];
+                    const isAnswered = Boolean(
+                      a && (a.selectedOption || a.customNote.trim().length > 0),
+                    );
+                    const isCurrent = idx === safeIndex;
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        onClick={() => handleStepChange(idx)}
+                        aria-label={`Jump to decision ${idx + 1}`}
+                        className={cn(
+                          "h-2 cursor-pointer rounded-full transition-all duration-200",
+                          isCurrent
+                            ? "w-6 bg-obsidian shadow-[0_1px_4px_rgba(20,21,23,0.3)]"
+                            : isAnswered
+                              ? "w-2 bg-confirmed-text shadow-[0_0_6px_rgba(4,120,87,0.45)]"
+                              : "w-2 bg-border-strong/80 hover:bg-ink-muted/60",
+                        )}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
 
-          <div>
-            <h3 className="font-serif text-[1.45rem] leading-snug text-ink-primary">
-              {currentQuestion.question}
-            </h3>
-            <p className="mt-1 text-xs text-ink-muted">
-              {currentQuestion.whyItMatters}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            {currentQuestion.quickOptions.slice(0, 4).map((option, optIdx) => {
-              const letter = OPTION_LETTERS[optIdx] ?? `${optIdx + 1}`;
-              const isSelected = currentAnswer.selectedOption === option;
-              return (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => handleSelectOption(option)}
-                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition-all ${
-                    isSelected
-                      ? "border-obsidian bg-obsidian text-white shadow-xs"
-                      : "border-border-subtle bg-canvas text-ink-primary hover:border-border-strong hover:bg-surface-subtle"
-                  }`}
+            {/* Directional Single-Decision Card Stage */}
+            <div className="overflow-x-hidden p-5">
+              <AnimatePresence
+                mode="wait"
+                custom={slideDirection}
+                initial={false}
+              >
+                <motion.div
+                  key={`${safeIndex}-${currentQuestion.id}`}
+                  custom={slideDirection}
+                  initial={{
+                    opacity: 0,
+                    x: prefersReducedMotion ? 0 : slideDirection * 24,
+                  }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{
+                    opacity: 0,
+                    x: prefersReducedMotion ? 0 : slideDirection * -24,
+                  }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0.01 }
+                      : {
+                          type: "spring",
+                          stiffness: 440,
+                          damping: 34,
+                          mass: 0.78,
+                        }
+                  }
+                  className="space-y-4"
                 >
-                  <span className="flex items-center gap-2.5">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]",
+                      tierMeta.className,
+                    )}
+                  >
                     <span
-                      className={`font-mono text-[11px] font-semibold ${
-                        isSelected ? "text-emerald-300" : "text-ink-muted"
-                      }`}
-                    >
-                      [{letter}]
-                    </span>
-                    <span>{option}</span>
-                  </span>
-                  {isSelected && (
-                    <Check
-                      className="h-4 w-4 shrink-0 text-emerald-400"
+                      className={cn("h-1.5 w-1.5 rounded-full", tierMeta.dotClass)}
                       aria-hidden="true"
                     />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                    {tierMeta.label}
+                  </span>
 
-          {/* Optional Custom Note + Optional Browser Voice Dictation */}
-          <div className="space-y-1.5 pt-1">
-            <div className="flex items-center justify-between gap-2">
-              <label
-                htmlFor="microcard-custom-note"
-                className="text-[11px] font-medium text-ink-secondary"
-              >
-                Optional custom note or exact date/budget
-              </label>
+                  <div>
+                    <h3 className="font-serif text-[1.5rem] leading-[1.2] tracking-[-0.012em] text-ink-primary">
+                      {currentQuestion.question}
+                    </h3>
+                    <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
+                      {currentQuestion.whyItMatters}
+                    </p>
+                  </div>
 
-              {speechSupported && (
-                <button
-                  type="button"
-                  onClick={handleToggleDictation}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium transition-colors ${
-                    isListening
-                      ? "border-conflict-border bg-conflict-bg text-conflict-text"
-                      : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
-                  }`}
-                >
-                  {isListening ? (
-                    <>
-                      <MicOff className="h-3 w-3" aria-hidden="true" />
-                      Stop voice
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="h-3 w-3" aria-hidden="true" />
-                      Voice note (optional)
-                    </>
-                  )}
-                </button>
-              )}
+                  {/* Tactile Liquid Glass Quick Options */}
+                  <div className="space-y-2">
+                    {currentQuestion.quickOptions
+                      .slice(0, 4)
+                      .map((option, optIdx) => {
+                        const letter = OPTION_LETTERS[optIdx] ?? `${optIdx + 1}`;
+                        const isSelected =
+                          currentAnswer.selectedOption === option;
+                        return (
+                          <LiquidGlassButton
+                            key={option}
+                            variant={isSelected ? "obsidian" : "glass"}
+                            fullWidth
+                            active={isSelected}
+                            aria-pressed={isSelected}
+                            onClick={() => handleSelectOption(option)}
+                            className={cn(
+                              "min-h-11 rounded-2xl px-3.5 py-2.5 text-left text-xs font-medium [&>span:last-child]:w-full [&>span:last-child]:justify-between",
+                              isSelected &&
+                                "border-emerald-400/45 ring-2 ring-emerald-500/35 ring-offset-1 ring-offset-white",
+                            )}
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={cn(
+                                  "inline-flex shrink-0 items-center justify-center rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                                  isSelected
+                                    ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300"
+                                    : "border-border-subtle bg-canvas/85 text-ink-muted",
+                                )}
+                              >
+                                [{letter}]
+                              </span>
+                              <span className="leading-snug">{option}</span>
+                            </span>
+
+                            <AnimatePresence initial={false}>
+                              {isSelected && (
+                                <motion.span
+                                  key="option-check"
+                                  initial={{ scale: 0.4, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  exit={{ scale: 0.4, opacity: 0 }}
+                                  transition={EDITORIAL_SPRING}
+                                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 ring-1 ring-emerald-400/45"
+                                >
+                                  <Check
+                                    className="h-3 w-3 text-emerald-300"
+                                    strokeWidth={2.6}
+                                    aria-hidden="true"
+                                  />
+                                </motion.span>
+                              )}
+                            </AnimatePresence>
+                          </LiquidGlassButton>
+                        );
+                      })}
+                  </div>
+
+                  {/* Optional Custom Note + Animated Voice Dictation Pill */}
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="microcard-custom-note"
+                        className="text-[11px] font-medium text-ink-secondary"
+                      >
+                        Optional custom note or exact date/budget
+                      </label>
+
+                      {speechSupported && (
+                        <div className="relative inline-flex">
+                          {isListening && !prefersReducedMotion && (
+                            <motion.span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -inset-1 rounded-full border border-red-500/60 bg-red-500/10"
+                              animate={{
+                                scale: [1, 1.12, 1],
+                                opacity: [0.75, 0.15, 0.75],
+                              }}
+                              transition={{
+                                duration: 1.25,
+                                repeat: Infinity,
+                                ease: "easeInOut",
+                              }}
+                            />
+                          )}
+                          <LiquidGlassButton
+                            variant={isListening ? "crimson" : "glass"}
+                            size="xs"
+                            active={isListening}
+                            onClick={handleToggleDictation}
+                            iconLeft={
+                              isListening ? (
+                                <MicOff className="h-3 w-3" />
+                              ) : (
+                                <Mic className="h-3 w-3" />
+                              )
+                            }
+                            className="rounded-full font-mono text-[10px]"
+                          >
+                            {isListening ? "Listening… Stop" : "Voice note"}
+                          </LiquidGlassButton>
+                        </div>
+                      )}
+                    </div>
+
+                    <input
+                      id="microcard-custom-note"
+                      type="text"
+                      value={currentAnswer.customNote}
+                      onChange={(event) =>
+                        handleCustomNoteChange(event.target.value)
+                      }
+                      placeholder="e.g., Target launch is Feb 15, 2027 — no online payments"
+                      className="w-full rounded-xl border border-border-subtle/90 bg-canvas/60 px-3.5 py-2.5 text-xs text-ink-primary shadow-[inset_0_1px_2px_rgba(20,21,23,0.03)] placeholder:text-ink-muted/75 transition-all focus:border-confirmed-text/45 focus:bg-white focus:outline-none focus:ring-3 focus:ring-confirmed-text/10"
+                    />
+                  </div>
+                </motion.div>
+              </AnimatePresence>
             </div>
 
-            <input
-              id="microcard-custom-note"
-              type="text"
-              value={currentAnswer.customNote}
-              onChange={(event) => handleCustomNoteChange(event.target.value)}
-              placeholder="e.g., Target launch is Feb 15, 2027 — no online payments"
-              className="w-full rounded-xl border border-border-subtle bg-canvas px-3 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus:border-slate-400 focus:bg-surface focus:outline-none"
-            />
-          </div>
-        </div>
-
-        {/* Footer Navigation & Verbatim Submit */}
-        <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-canvas/80 px-5 py-3.5">
-          <button
-            type="button"
-            disabled={safeIndex === 0}
-            onClick={() => handleStepChange(safeIndex - 1)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            Back
-          </button>
-
-          <div className="flex items-center gap-2">
-            {!isLastStep ? (
-              <button
-                type="button"
-                onClick={() => handleStepChange(safeIndex + 1)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-obsidian px-4 py-2 text-xs font-semibold text-white hover:bg-obsidian-hover"
+            {/* Liquid Glass Footer Controls */}
+            <div className="flex items-center justify-between gap-2 border-t border-border-subtle/80 bg-gradient-to-b from-canvas/55 to-canvas/85 px-5 py-3.5">
+              <LiquidGlassButton
+                variant="glass"
+                size="sm"
+                disabled={safeIndex === 0}
+                onClick={() => handleStepChange(safeIndex - 1)}
+                iconLeft={<ArrowLeft className="h-3.5 w-3.5" />}
               >
-                Next
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!canSubmit}
-                onClick={handleSubmit}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500"
-              >
-                <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                Submit &amp; Re-Verify
-              </button>
-            )}
-          </div>
-        </div>
+                Back
+              </LiquidGlassButton>
 
-        <div className="flex items-center justify-center gap-1.5 border-t border-border-subtle/70 bg-surface px-4 py-2 font-mono text-[10px] text-ink-muted">
-          <ShieldCheck
-            className="h-3 w-3 text-confirmed-text"
-            aria-hidden="true"
-          />
-          <span>
-            Answers are quoted verbatim and re-checked automatically
-          </span>
-        </div>
-      </div>
-    </div>
+              <div className="flex items-center gap-2">
+                {!isLastStep ? (
+                  <LiquidGlassButton
+                    variant="obsidian"
+                    size="sm"
+                    onClick={() => handleStepChange(safeIndex + 1)}
+                    iconRight={<ArrowRight className="h-3.5 w-3.5" />}
+                    className="font-semibold"
+                  >
+                    Next
+                  </LiquidGlassButton>
+                ) : (
+                  <LiquidGlassButton
+                    variant="emerald"
+                    size="sm"
+                    disabled={!canSubmit}
+                    loading={isSubmitting}
+                    onClick={handleSubmit}
+                    iconLeft={<Send className="h-3.5 w-3.5" />}
+                    className="font-semibold"
+                  >
+                    Send Answers
+                  </LiquidGlassButton>
+                )}
+              </div>
+            </div>
+
+            {/* Verbatim Provenance Micro-Footer */}
+            <div className="flex items-center justify-center gap-1.5 border-t border-border-subtle/70 bg-white/80 px-4 py-2 font-mono text-[10px] text-ink-muted">
+              <ShieldCheck
+                className="h-3 w-3 text-confirmed-text"
+                aria-hidden="true"
+              />
+              <span>
+                Answers are quoted verbatim and re-checked automatically
+              </span>
+            </div>
+          </motion.div>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
   );
 }

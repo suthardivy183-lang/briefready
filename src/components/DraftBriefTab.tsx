@@ -4,21 +4,26 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   Ban,
+  Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   ClipboardCopy,
   Code2,
+  Copy,
   Download,
+  FileText,
   HelpCircle,
   ListChecks,
   PenLine,
   Plus,
+  Quote,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import type { PendingFieldConflicts } from "@/lib/briefEditSync";
+import { cn } from "@/lib/cn";
 import { useToast } from "@/hooks/useToast";
 import { inferDefaultDebtTier, OPEN_DEBT_STATUSES } from "@/lib/decisionDebt";
 import {
@@ -34,6 +39,20 @@ import {
   type EvidenceItem,
 } from "@/types/brief";
 import { ToastBanner } from "@/components/ToastBanner";
+import {
+  AnimatedDisclosure,
+  EDITORIAL_EASE,
+  EDITORIAL_SPRING,
+  LiquidGlassButton,
+  NumberTicker,
+  Reveal,
+  SlidingGlassTabs,
+  SpotlightCard,
+  StaggerItem,
+  StaggerList,
+  type SlidingGlassTabItem,
+  type SpotlightCardAccent,
+} from "@/components/ui";
 
 export type EditableScalarBriefKey =
   | "projectType"
@@ -47,15 +66,21 @@ export type EditableScalarBriefKey =
 const BRIEF_FIELDS: readonly {
   key: EditableScalarBriefKey;
   label: string;
+  code: string;
   multiline?: boolean;
 }[] = [
-  { key: "projectType", label: "Project Type" },
-  { key: "projectGoal", label: "Project Goal", multiline: true },
-  { key: "targetDeadline", label: "Target Deadline" },
-  { key: "pageOrScopeSize", label: "Deliverable Scope / Size" },
-  { key: "contentOwner", label: "Content & Assets" },
-  { key: "budgetConstraint", label: "Budget" },
-  { key: "definitionOfDone", label: "Definition of Done", multiline: true },
+  { key: "projectType", label: "Project Type", code: "01" },
+  { key: "projectGoal", label: "Project Goal", code: "02", multiline: true },
+  { key: "targetDeadline", label: "Target Deadline", code: "03" },
+  { key: "pageOrScopeSize", label: "Deliverable Scope / Size", code: "04" },
+  { key: "contentOwner", label: "Content & Assets", code: "05" },
+  { key: "budgetConstraint", label: "Budget", code: "06" },
+  {
+    key: "definitionOfDone",
+    label: "Definition of Done",
+    code: "07",
+    multiline: true,
+  },
 ];
 
 interface DraftBriefTabProps {
@@ -101,7 +126,6 @@ export function DraftBriefTab({
   onAddChecklistItem,
 }: DraftBriefTabProps) {
   const [specMode, setSpecMode] = useState<BriefExportMode>("client_brief");
-  const [showDebtBreakdown, setShowDebtBreakdown] = useState(false);
 
   const [editingField, setEditingField] =
     useState<EditableScalarBriefKey | null>(null);
@@ -143,6 +167,10 @@ export function DraftBriefTab({
     () => checklist.filter((entry) => entry.status !== "confirmed"),
     [checklist],
   );
+  const completedTaskCount = useMemo(
+    () => checklist.filter((entry) => entry.done).length,
+    [checklist],
+  );
 
   const confirmedEarsItems = useMemo(
     () =>
@@ -155,28 +183,139 @@ export function DraftBriefTab({
     [items],
   );
 
+  const scalarFieldStats = useMemo(() => {
+    let tbcCount = 0;
+    for (const field of BRIEF_FIELDS) {
+      if (draftBrief[field.key].trim() === TO_BE_CONFIRMED) {
+        tbcCount += 1;
+      }
+    }
+    return {
+      confirmedCount: BRIEF_FIELDS.length - tbcCount,
+      tbcCount,
+    };
+  }, [draftBrief]);
+
   const readinessSummary = useMemo(() => {
     const { estimationBlockers, implementationBlockers } = decisionDebt;
     if (estimationBlockers > 0) {
       return {
         tone: "conflict" as const,
+        accent: "crimson" as SpotlightCardAccent,
+        badgeLabel: "Blocked for Fixed Quote",
         icon: ShieldAlert,
+        lampClass:
+          "status-lamp status-lamp-pulse bg-red-600 text-red-500/65 shadow-[0_0_8px_rgba(220,38,38,0.65)]",
         text: `${estimationBlockers} key ${estimationBlockers === 1 ? "detail needs" : "details need"} confirmation before quoting a fixed price.`,
       };
     }
     if (implementationBlockers > 0) {
       return {
         tone: "unclear" as const,
+        accent: "amber" as SpotlightCardAccent,
+        badgeLabel: "Indicative Estimate Ready",
         icon: AlertTriangle,
+        lampClass:
+          "status-lamp status-lamp-pulse bg-amber-500 text-amber-500/60 shadow-[0_0_8px_rgba(245,158,11,0.55)]",
         text: `Ready for a ballpark estimate — ${implementationBlockers} ${implementationBlockers === 1 ? "detail" : "details"} left before kickoff.`,
       };
     }
     return {
       tone: "confirmed" as const,
+      accent: "emerald" as SpotlightCardAccent,
+      badgeLabel: "Ready to Quote & Share",
       icon: CheckCircle2,
-      text: "Ready to share — all core details are verified.",
+      lampClass:
+        "status-lamp bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]",
+      text: "Ready to share — all core estimation and build details are verified.",
     };
   }, [decisionDebt]);
+
+  const exportModeTabs = useMemo<
+    ReadonlyArray<SlidingGlassTabItem<BriefExportMode>>
+  >(
+    () => [
+      {
+        id: "client_brief",
+        label: "Plain Client Brief",
+        icon: <FileText className="h-3.5 w-3.5" />,
+      },
+      {
+        id: "developer_ears",
+        label: "Developer EARS Spec",
+        icon: <Code2 className="h-3.5 w-3.5" />,
+        badge:
+          confirmedEarsItems.length > 0 ? confirmedEarsItems.length : undefined,
+        badgeTone: "emerald",
+      },
+    ],
+    [confirmedEarsItems.length],
+  );
+
+  const debtTiers = useMemo(
+    () => [
+      {
+        id: "tier-1",
+        tierLabel: "Tier 1",
+        weightLabel: "×3",
+        title: "Estimation Blockers",
+        subtitle: "Blocks fixed-price quoting",
+        count: decisionDebt.estimationBlockers,
+        items: debtBuckets.tier1,
+        accent: "crimson" as SpotlightCardAccent,
+        clearText: "Clear to quote",
+        numberColor:
+          decisionDebt.estimationBlockers > 0
+            ? "text-conflict-text"
+            : "text-confirmed-text",
+        pillTone:
+          "border-conflict-border/80 bg-conflict-bg/85 text-conflict-text",
+        eyebrowTone:
+          decisionDebt.estimationBlockers > 0
+            ? "border-conflict-border bg-conflict-bg text-conflict-text"
+            : "border-confirmed-border bg-confirmed-bg text-confirmed-text",
+      },
+      {
+        id: "tier-2",
+        tierLabel: "Tier 2",
+        weightLabel: "×2",
+        title: "Implementation Blockers",
+        subtitle: "Clarify before sprint kickoff",
+        count: decisionDebt.implementationBlockers,
+        items: debtBuckets.tier2,
+        accent: "amber" as SpotlightCardAccent,
+        clearText: "Clear to build",
+        numberColor:
+          decisionDebt.implementationBlockers > 0
+            ? "text-unclear-text"
+            : "text-confirmed-text",
+        pillTone: "border-unclear-border/85 bg-unclear-bg/90 text-unclear-text",
+        eyebrowTone:
+          decisionDebt.implementationBlockers > 0
+            ? "border-unclear-border bg-unclear-bg text-unclear-text"
+            : "border-confirmed-border bg-confirmed-bg text-confirmed-text",
+      },
+      {
+        id: "tier-3",
+        tierLabel: "Tier 3",
+        weightLabel: "×1",
+        title: "Design Deferrables",
+        subtitle: "Safe to align during kickoff",
+        count: decisionDebt.designDeferrables,
+        items: debtBuckets.tier3,
+        accent: "neutral" as SpotlightCardAccent,
+        clearText: "No open notes",
+        numberColor:
+          decisionDebt.designDeferrables > 0
+            ? "text-ink-primary"
+            : "text-ink-muted",
+        pillTone:
+          "border-border-subtle bg-surface-subtle/90 text-ink-secondary",
+        eyebrowTone: "border-border-strong bg-surface-subtle text-ink-secondary",
+      },
+    ],
+    [decisionDebt, debtBuckets],
+  );
 
   const startFieldEdit = (key: EditableScalarBriefKey) => {
     const currentVal = draftBrief[key];
@@ -264,7 +403,7 @@ export function DraftBriefTab({
     });
     try {
       await navigator.clipboard.writeText(plain);
-      showToast("Copied to clipboard!");
+      showToast("Copied plain text brief to clipboard!");
     } catch {
       showToast("Clipboard unavailable in this browser context.");
     }
@@ -280,7 +419,7 @@ export function DraftBriefTab({
     });
     try {
       await navigator.clipboard.writeText(markdown);
-      showToast("Copied Markdown to clipboard!");
+      showToast("Copied Markdown brief to clipboard!");
     } catch {
       showToast("Clipboard unavailable in this browser context.");
     }
@@ -317,20 +456,63 @@ export function DraftBriefTab({
     const isEditingTask = editingChecklistId === item.id;
     const isHumanAdded =
       item.source === "human" || item.id.startsWith("chk-custom-");
-    return (
-      <li
-        key={item.id}
-        className="flex items-start gap-3 rounded-xl border border-border-subtle bg-canvas/60 px-3.5 py-2.5"
-      >
-        <input
-          type="checkbox"
-          checked={item.done}
-          onChange={() => onToggleChecklistItem(item.id)}
-          aria-label={item.task}
-          className="mt-0.5 h-4 w-4 cursor-pointer rounded border-slate-300 text-emerald-600 focus:ring-emerald-600"
-        />
+    const isConfirmedItem = item.status === "confirmed";
 
-        <div className="min-w-0 flex-1">
+    return (
+      <motion.li
+        key={item.id}
+        layout="position"
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -6, transition: { duration: 0.16 } }}
+        transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
+        className={cn(
+          "group flex items-start gap-3 rounded-xl border px-3.5 py-2.5 transition-colors duration-200",
+          item.done
+            ? "border-border-subtle/70 bg-canvas/45"
+            : isConfirmedItem
+              ? "border-border-subtle bg-white/80 hover:border-border-strong hover:bg-white"
+              : "border-dashed border-missing-border/75 bg-missing-bg/20 hover:border-missing-border hover:bg-missing-bg/35",
+        )}
+      >
+        {/* Tactile Emerald Spring Checkbox */}
+        <label className="relative mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 cursor-pointer items-center justify-center">
+          <input
+            type="checkbox"
+            checked={item.done}
+            onChange={() => onToggleChecklistItem(item.id)}
+            aria-label={item.task}
+            className="peer sr-only"
+          />
+          <motion.span
+            whileTap={{ scale: 0.88 }}
+            transition={EDITORIAL_SPRING}
+            aria-hidden="true"
+            className={cn(
+              "flex h-[18px] w-[18px] items-center justify-center rounded-md border transition-colors duration-200 peer-focus-visible:ring-2 peer-focus-visible:ring-obsidian peer-focus-visible:ring-offset-2",
+              item.done
+                ? "border-emerald-600 bg-gradient-to-b from-emerald-500 to-emerald-700 text-white shadow-[0_2px_6px_rgba(4,120,87,0.35),inset_0_1px_0_rgba(255,255,255,0.35)]"
+                : "border-border-strong bg-white shadow-[inset_0_1px_2px_rgba(20,21,23,0.06)] group-hover:border-obsidian/45",
+            )}
+          >
+            <AnimatePresence initial={false}>
+              {item.done ? (
+                <motion.span
+                  key="check-icon"
+                  initial={{ scale: 0.35, opacity: 0, rotate: -14 }}
+                  animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                  exit={{ scale: 0.35, opacity: 0 }}
+                  transition={EDITORIAL_SPRING}
+                  className="inline-flex items-center justify-center"
+                >
+                  <Check className="h-3 w-3" strokeWidth={3} />
+                </motion.span>
+              ) : null}
+            </AnimatePresence>
+          </motion.span>
+        </label>
+
+        <div className="min-w-0 flex-1 space-y-1.5">
           {isEditingTask ? (
             <input
               autoFocus
@@ -344,41 +526,73 @@ export function DraftBriefTab({
                   commitChecklistEdit(item);
                 }
               }}
-              className="w-full rounded-lg border border-slate-400 bg-surface px-2.5 py-1 text-xs text-ink-primary focus:outline-none"
+              className="w-full rounded-lg border border-obsidian/40 bg-surface px-2.5 py-1 text-xs text-ink-primary shadow-2xs focus:outline-none focus:ring-2 focus:ring-obsidian/15"
             />
           ) : (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <button
                 type="button"
                 onClick={() => startChecklistEdit(item)}
-                title="Click to edit"
-                className={`cursor-pointer text-left text-xs font-medium hover:underline ${
+                title="Click to edit deliverable"
+                className={cn(
+                  "cursor-pointer text-left text-xs font-medium leading-snug transition-colors hover:underline",
                   item.done
-                    ? "text-ink-muted line-through"
-                    : "text-ink-primary"
-                }`}
+                    ? "text-ink-muted line-through decoration-ink-muted/70"
+                    : "text-ink-primary",
+                )}
               >
                 {item.task}
               </button>
-              {isHumanAdded && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-ink-secondary">
+
+              {/* Provenance Pill: Added by you vs Confirmed (+ quote) vs To be confirmed */}
+              {isHumanAdded ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-ink-secondary shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
                   <PenLine className="h-2.5 w-2.5" aria-hidden="true" />
                   Added by you
+                </span>
+              ) : isConfirmedItem ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-confirmed-border bg-confirmed-bg/90 px-2 py-0.5 font-mono text-[10px] font-medium text-confirmed-text">
+                  <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                  Confirmed
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-missing-border bg-missing-bg/85 px-2 py-0.5 font-mono text-[10px] font-medium text-missing-accent">
+                  <HelpCircle className="h-2.5 w-2.5" aria-hidden="true" />
+                  To be confirmed
                 </span>
               )}
             </div>
           )}
+
+          {!isEditingTask &&
+            !isHumanAdded &&
+            isConfirmedItem &&
+            item.sourceQuote &&
+            item.sourceQuote.trim().length > 0 && (
+              <p
+                title={item.sourceQuote}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border-subtle/85 bg-canvas/85 px-2 py-0.5 font-mono text-[10.5px] leading-4 text-ink-secondary"
+              >
+                <Quote
+                  className="h-2.5 w-2.5 shrink-0 text-confirmed-text/80"
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  &ldquo;{item.sourceQuote}&rdquo;
+                </span>
+              </p>
+            )}
         </div>
 
         <button
           type="button"
           onClick={() => onDeleteChecklistItem(item.id)}
           aria-label={`Delete ${item.task}`}
-          className="cursor-pointer rounded-md p-1 text-ink-muted transition-colors hover:bg-surface hover:text-conflict-text"
+          className="cursor-pointer rounded-lg p-1.5 text-ink-muted opacity-70 transition-all hover:bg-conflict-bg hover:text-conflict-text group-hover:opacity-100"
         >
           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
-      </li>
+      </motion.li>
     );
   };
 
@@ -386,304 +600,235 @@ export function DraftBriefTab({
     <div className="space-y-5">
       <ToastBanner message={toastMessage} />
 
-      {/* Calm Readiness Bar + Optional Expandable Breakdown */}
-      <section className="space-y-2.5">
-        <div
-          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-xs ${
-            readinessSummary.tone === "conflict"
-              ? "border-conflict-border bg-conflict-bg/60 text-conflict-text"
-              : readinessSummary.tone === "unclear"
-                ? "border-unclear-border bg-unclear-bg/60 text-unclear-text"
-                : "border-confirmed-border bg-confirmed-bg/60 text-confirmed-text"
-          }`}
+      {/* 1. Readiness Banner & Human Review Ribbon */}
+      <Reveal y={8}>
+        <SpotlightCard
+          as="section"
+          accent={readinessSummary.accent}
+          className="overflow-hidden"
         >
-          <span className="inline-flex items-center gap-2 font-semibold">
-            <ReadinessIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{readinessSummary.text}</span>
-          </span>
-
-          <button
-            type="button"
-            aria-expanded={showDebtBreakdown}
-            onClick={() => setShowDebtBreakdown((prev) => !prev)}
-            className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium underline underline-offset-2 opacity-85 hover:opacity-100"
-          >
-            {showDebtBreakdown ? (
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <div
+            className={cn(
+              "flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5",
+              readinessSummary.tone === "conflict" && "bg-conflict-bg/45",
+              readinessSummary.tone === "unclear" && "bg-unclear-bg/45",
+              readinessSummary.tone === "confirmed" && "bg-confirmed-bg/45",
             )}
-            {showDebtBreakdown ? "Hide breakdown" : "See breakdown"}
-          </button>
-        </div>
-
-        {showDebtBreakdown && (
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-xl border border-conflict-border bg-surface p-3.5">
-              <p className="text-[11px] font-semibold text-conflict-text">
-                Before Quoting ({decisionDebt.estimationBlockers})
-              </p>
-              <ul className="mt-1.5 space-y-1 text-[11px] text-ink-secondary">
-                {debtBuckets.tier1.length > 0 ? (
-                  debtBuckets.tier1.map((item) => (
-                    <li key={item.id} className="truncate">
-                      · {item.title}
-                    </li>
-                  ))
-                ) : (
-                  <li className="text-confirmed-text">All clear</li>
-                )}
-              </ul>
-            </div>
-
-            <div className="rounded-xl border border-unclear-border bg-surface p-3.5">
-              <p className="text-[11px] font-semibold text-unclear-text">
-                Before Kickoff ({decisionDebt.implementationBlockers})
-              </p>
-              <ul className="mt-1.5 space-y-1 text-[11px] text-ink-secondary">
-                {debtBuckets.tier2.length > 0 ? (
-                  debtBuckets.tier2.map((item) => (
-                    <li key={item.id} className="truncate">
-                      · {item.title}
-                    </li>
-                  ))
-                ) : (
-                  <li className="text-confirmed-text">All clear</li>
-                )}
-              </ul>
-            </div>
-
-            <div className="rounded-xl border border-border-subtle bg-surface p-3.5">
-              <p className="text-[11px] font-semibold text-ink-secondary">
-                Design Preferences ({decisionDebt.designDeferrables})
-              </p>
-              <ul className="mt-1.5 space-y-1 text-[11px] text-ink-secondary">
-                {debtBuckets.tier3.length > 0 ? (
-                  debtBuckets.tier3.map((item) => (
-                    <li key={item.id} className="truncate">
-                      · {item.title}
-                    </li>
-                  ))
-                ) : (
-                  <li className="text-ink-muted">None</li>
-                )}
-              </ul>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Simple Export Toolbar */}
-      <section className="editorial-card flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleCopyPlainText}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-obsidian px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-obsidian-hover"
           >
-            <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
-            Copy for WhatsApp / Email
-          </button>
-          <button
-            type="button"
-            onClick={handleCopyMarkdown}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-ink-primary"
-          >
-            Copy Markdown
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadMarkdown}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-ink-primary"
-          >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            Download .md
-          </button>
-        </div>
-
-        <button
-          type="button"
-          aria-pressed={specMode === "developer_ears"}
-          onClick={() =>
-            setSpecMode((prev) =>
-              prev === "client_brief" ? "developer_ears" : "client_brief",
-            )
-          }
-          className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-obsidian focus-visible:ring-offset-2 ${
-            specMode === "developer_ears"
-              ? "border-obsidian bg-obsidian text-white"
-              : "border-border-subtle bg-canvas text-ink-muted hover:text-ink-primary"
-          }`}
-        >
-          <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
-          Developer EARS Spec
-        </button>
-      </section>
-
-      {/* Editorial Sign-Off Contract Brief Sheet */}
-      <section className="editorial-sheet overflow-hidden">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border-subtle bg-canvas/75 px-5 py-4 sm:px-6">
-          <div>
-            <p className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-ink-muted">
-              Draft — Review Before Sharing
-            </p>
-            <h3 className="mt-0.5 font-serif text-2xl leading-tight text-ink-primary">
-              Project Scope Brief
-            </h3>
-          </div>
-          <span className="font-mono text-[11px] text-ink-muted">
-            Click any field to edit
-          </span>
-        </div>
-
-        <div className="grid gap-4 p-5 sm:grid-cols-2 sm:p-6">
-          {BRIEF_FIELDS.map((field) => {
-            const value = draftBrief[field.key];
-            const isTbc = value.trim() === TO_BE_CONFIRMED;
-            const isEditing = editingField === field.key;
-            const isManuallyConfirmed =
-              !isTbc && manuallyConfirmedFields.has(field.key);
-            const isHumanEdited =
-              !isTbc &&
-              !isManuallyConfirmed &&
-              editedBriefFields.has(field.key);
-
-            return (
-              <div
-                key={field.key}
-                className={field.multiline ? "sm:col-span-2" : undefined}
+            <div className="flex min-w-0 items-center gap-3">
+              <span
+                className={cn(
+                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border bg-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-sm",
+                  readinessSummary.tone === "conflict" &&
+                    "border-conflict-border text-conflict-text",
+                  readinessSummary.tone === "unclear" &&
+                    "border-unclear-border text-unclear-text",
+                  readinessSummary.tone === "confirmed" &&
+                    "border-confirmed-border text-confirmed-text",
+                )}
               >
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-ink-secondary">
-                    {field.label}
+                <ReadinessIcon className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={readinessSummary.lampClass} aria-hidden="true" />
+                  <span
+                    className={cn(
+                      "font-mono text-[10px] font-semibold uppercase tracking-[0.12em]",
+                      readinessSummary.tone === "conflict" &&
+                        "text-conflict-text",
+                      readinessSummary.tone === "unclear" &&
+                        "text-unclear-text",
+                      readinessSummary.tone === "confirmed" &&
+                        "text-confirmed-text",
+                    )}
+                  >
+                    {readinessSummary.badgeLabel}
                   </span>
-                  {isManuallyConfirmed && (
-                    <span className="text-[10px] font-medium text-confirmed-text">
-                      Confirmed by you
-                    </span>
+                </div>
+                <p className="mt-0.5 text-xs font-semibold leading-snug text-ink-primary sm:text-[13px]">
+                  {readinessSummary.text}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-obsidian/10 bg-white/85 px-2.5 py-1 font-mono text-[11px] font-medium text-ink-secondary shadow-[inset_0_1px_0_rgba(255,255,255,0.95)]">
+                <span className="text-ink-muted">Debt</span>
+                <NumberTicker
+                  value={decisionDebt.totalDebtPoints}
+                  className={cn(
+                    "font-semibold",
+                    decisionDebt.totalDebtPoints === 0
+                      ? "text-confirmed-text"
+                      : decisionDebt.estimationBlockers > 0
+                        ? "text-conflict-text"
+                        : "text-unclear-text",
                   )}
-                  {isHumanEdited && (
-                    <span className="text-[10px] font-medium text-ink-muted">
-                      Edited
-                    </span>
-                  )}
+                  suffix=" pts"
+                />
+              </span>
+            </div>
+          </div>
+
+          {/* Archival Human Review Ribbon */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle/80 bg-white/75 px-4 py-2 text-[11px] text-ink-secondary backdrop-blur-md sm:px-5">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Sparkles
+                className="h-3 w-3 shrink-0 text-ink-muted"
+                aria-hidden="true"
+              />
+              Draft — Review and edit before sharing with your client.
+            </span>
+            <span className="font-mono text-[10px] text-ink-muted">
+              {scalarFieldStats.confirmedCount}/{BRIEF_FIELDS.length} fields
+              populated · {scalarFieldStats.tbcCount} TBC
+            </span>
+          </div>
+        </SpotlightCard>
+      </Reveal>
+
+      {/* 2. Decision Debt 3-Tier Bento Strip (Strictly 3 Tiers, NEVER a vanity % bar) */}
+      <StaggerList
+        className="grid gap-3 sm:grid-cols-3"
+        stagger={0.06}
+        delayChildren={0.03}
+      >
+        {debtTiers.map((tier) => (
+          <StaggerItem key={tier.id} className="h-full">
+            <SpotlightCard
+              as="article"
+              accent={tier.accent}
+              className="flex h-full flex-col justify-between p-4"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold",
+                      tier.eyebrowTone,
+                    )}
+                  >
+                    <span>{tier.tierLabel}</span>
+                    <span className="opacity-70">{tier.weightLabel}</span>
+                  </span>
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                    {tier.count === 0 ? "Clear" : "Open"}
+                  </span>
                 </div>
 
-                {isEditing ? (
-                  field.multiline ? (
-                    <textarea
-                      autoFocus
-                      rows={2}
-                      value={fieldDraft}
-                      placeholder={`Enter ${field.label.toLowerCase()}...`}
-                      onChange={(event) => setFieldDraft(event.target.value)}
-                      onBlur={() => commitFieldEdit(field.key)}
-                      onKeyDown={(event) => {
-                        if (
-                          event.key === "Escape" ||
-                          ((event.metaKey || event.ctrlKey) &&
-                            event.key === "Enter")
-                        ) {
-                          event.preventDefault();
-                          commitFieldEdit(field.key);
-                        }
-                      }}
-                      className="w-full rounded-xl border border-slate-400 bg-surface px-3 py-2 text-xs leading-relaxed text-ink-primary focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-                    />
-                  ) : (
-                    <input
-                      autoFocus
-                      type="text"
-                      value={fieldDraft}
-                      placeholder={`Enter ${field.label.toLowerCase()}...`}
-                      onChange={(event) => setFieldDraft(event.target.value)}
-                      onBlur={() => commitFieldEdit(field.key)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === "Escape") {
-                          event.preventDefault();
-                          commitFieldEdit(field.key);
-                        }
-                      }}
-                      className="w-full rounded-xl border border-slate-400 bg-surface px-3 py-2 text-xs text-ink-primary focus:outline-none focus:ring-2 focus:ring-slate-900/15"
-                    />
-                  )
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => startFieldEdit(field.key)}
-                    className={`group flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
-                      isTbc
-                        ? "border-dashed border-missing-border bg-missing-bg/30 hover:border-missing-accent hover:bg-missing-bg/50"
-                        : "border-border-subtle bg-canvas/70 hover:border-border-strong hover:bg-surface"
-                    }`}
-                  >
-                    {isTbc ? (
-                      <span className="inline-flex items-center gap-1.5 font-mono text-xs font-medium text-missing-accent">
-                        <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                        To be confirmed
+                <div className="mt-3 flex items-baseline justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-semibold text-ink-primary">
+                      {tier.title}
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-ink-muted">
+                      {tier.subtitle}
+                    </p>
+                  </div>
+                  <NumberTicker
+                    value={tier.count}
+                    className={cn(
+                      "font-serif text-4xl leading-none tracking-tight",
+                      tier.numberColor,
+                    )}
+                  />
+                </div>
+              </div>
+
+              <div className="mt-3.5 border-t border-border-subtle/75 pt-2.5">
+                {tier.items.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {tier.items.slice(0, 3).map((item) => (
+                      <span
+                        key={item.id}
+                        title={item.title}
+                        className={cn(
+                          "inline-flex max-w-full items-center truncate rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium",
+                          tier.pillTone,
+                        )}
+                      >
+                        <span className="truncate">{item.title}</span>
                       </span>
-                    ) : (
-                      <span className="text-xs leading-relaxed text-ink-primary">
-                        {value}
+                    ))}
+                    {tier.items.length > 3 && (
+                      <span className="inline-flex items-center rounded-full border border-border-subtle bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-ink-muted">
+                        +{tier.items.length - 3} more
                       </span>
                     )}
-                    <PenLine
-                      className="h-3.5 w-3.5 shrink-0 text-ink-muted opacity-0 transition-opacity group-hover:opacity-100"
-                      aria-hidden="true"
-                    />
-                  </button>
-                )}
-
-                {pendingFieldConflicts[field.key] && onResolveFieldConflict && (
-                  <div
-                    role="status"
-                    className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-unclear-border bg-unclear-bg/70 px-3 py-2 text-[11px] text-unclear-text"
-                  >
-                    <span>
-                      New client evidence:{" "}
-                      <strong className="font-mono text-ink-primary">
-                        &ldquo;{pendingFieldConflicts[field.key]}&rdquo;
-                      </strong>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onResolveFieldConflict(field.key, "apply_client")
-                        }
-                        className="cursor-pointer rounded-md bg-obsidian px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-obsidian-hover"
-                      >
-                        Apply
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onResolveFieldConflict(field.key, "keep_mine")
-                        }
-                        className="cursor-pointer rounded-md border border-unclear-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-ink-primary hover:bg-surface-subtle"
-                      >
-                        Keep mine
-                      </button>
-                    </div>
                   </div>
+                ) : (
+                  <span className="inline-flex items-center gap-1 font-mono text-[10.5px] font-medium text-confirmed-text">
+                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                    {tier.clearText}
+                  </span>
                 )}
               </div>
-            );
-          })}
-        </div>
-      </section>
+            </SpotlightCard>
+          </StaggerItem>
+        ))}
+      </StaggerList>
+
+      {/* 3. Dual-Mode Spec Switch & Tactile Liquid Glass Export Dock */}
+      <Reveal y={8} delay={0.06}>
+        <SpotlightCard
+          as="section"
+          accent="neutral"
+          className="flex flex-wrap items-center justify-between gap-3 p-3.5 sm:px-4"
+        >
+          <SlidingGlassTabs
+            items={exportModeTabs}
+            value={specMode}
+            onChange={setSpecMode}
+            layoutId="brief-export-mode"
+            ariaLabel="Brief export format"
+            variant="pill"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <LiquidGlassButton
+              variant="obsidian"
+              size="sm"
+              iconLeft={<ClipboardCopy className="h-3.5 w-3.5" />}
+              onClick={handleCopyMarkdown}
+            >
+              Copy Brief (Markdown)
+            </LiquidGlassButton>
+            <LiquidGlassButton
+              variant="glass"
+              size="sm"
+              iconLeft={<Copy className="h-3.5 w-3.5" />}
+              onClick={handleCopyPlainText}
+            >
+              Copy Plain Text
+            </LiquidGlassButton>
+            <LiquidGlassButton
+              variant="glass"
+              size="sm"
+              iconLeft={<Download className="h-3.5 w-3.5" />}
+              onClick={handleDownloadMarkdown}
+            >
+              Download .md
+            </LiquidGlassButton>
+          </div>
+        </SpotlightCard>
+      </Reveal>
 
       {/* Optional Developer EARS Spec Preview Panel */}
-      {specMode === "developer_ears" && (
-        <section className="rounded-2xl border border-slate-800 bg-slate-950 p-5 text-slate-100 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+      <AnimatedDisclosure open={specMode === "developer_ears"}>
+        <section className="relative isolate overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-b from-[#161920] to-[#0D0F13] p-5 text-slate-100 shadow-[0_14px_38px_-16px_rgba(13,15,19,0.75),inset_0_1px_0_rgba(255,255,255,0.12)]">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/45 to-transparent"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
             <div className="flex items-center gap-2">
               <Code2 className="h-4 w-4 text-emerald-400" aria-hidden="true" />
               <h3 className="font-mono text-xs font-semibold text-white">
                 Developer EARS Acceptance Criteria (Confirmed Only)
               </h3>
             </div>
-            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[10px] text-emerald-300">
+            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2.5 py-0.5 font-mono text-[10px] text-emerald-300">
               Cursor · Kiro · Spec Kit Ready
             </span>
           </div>
@@ -694,16 +839,16 @@ export function DraftBriefTab({
               excluded.
             </p>
           ) : (
-            <ul className="mt-3 space-y-2.5">
+            <ul className="mt-3.5 space-y-2.5">
               {confirmedEarsItems.map((item) => (
                 <li
                   key={item.id}
-                  className="rounded-xl border border-slate-800 bg-slate-900/90 p-3"
+                  className="rounded-xl border border-white/10 bg-white/[0.04] p-3.5 backdrop-blur-sm"
                 >
                   <p className="text-xs font-semibold text-white">
                     {item.title}
                   </p>
-                  <p className="mt-1 font-mono text-xs leading-relaxed text-emerald-300">
+                  <p className="mt-1.5 font-mono text-xs leading-relaxed text-emerald-300">
                     {item.earsCriterion}
                   </p>
                 </li>
@@ -711,187 +856,492 @@ export function DraftBriefTab({
             </ul>
           )}
         </section>
-      )}
+      </AnimatedDisclosure>
 
-      {/* Clean Split Checklist: Included Deliverables vs Still To Confirm */}
-      <section className="editorial-card p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ListChecks
-              className="h-4 w-4 text-ink-muted"
-              aria-hidden="true"
-            />
-            <h3 className="text-sm font-semibold text-ink-primary">
-              Deliverables Checklist
-            </h3>
+      {/* 4. Archival Editable Draft Brief Sheet (Executive Swiss Contract Dossier) */}
+      <Reveal y={10} delay={0.08}>
+        <SpotlightCard as="section" elevated accent="neutral">
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle bg-gradient-to-b from-canvas/90 to-canvas/55 px-5 py-4 sm:px-6">
+            <div>
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-muted">
+                Archival Scope Dossier · Human-Editable Contract Sheet
+              </p>
+              <h3 className="mt-1 font-serif text-2xl leading-tight text-ink-primary sm:text-[26px]">
+                Project Scope Brief
+              </h3>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-white/85 px-2.5 py-1 font-mono text-[10.5px] text-ink-muted shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
+              <PenLine className="h-3 w-3" aria-hidden="true" />
+              Click any row to edit
+            </span>
           </div>
-          <span className="font-mono text-xs text-ink-muted">
-            {checklist.filter((item) => item.done).length}/{checklist.length}{" "}
-            done
-          </span>
-        </div>
 
-        <div className="space-y-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-confirmed-text">
-            Included Deliverables ({confirmedTasks.length})
-          </p>
-          {confirmedTasks.length === 0 ? (
-            <p className="text-xs text-ink-muted">
-              No confirmed deliverables yet.
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {confirmedTasks.map(renderChecklistRow)}
-            </ul>
+          <div className="divide-y divide-border-subtle/80">
+            {BRIEF_FIELDS.map((field) => {
+              const value = draftBrief[field.key];
+              const isTbc = value.trim() === TO_BE_CONFIRMED;
+              const isEditing = editingField === field.key;
+              const isManuallyConfirmed =
+                !isTbc && manuallyConfirmedFields.has(field.key);
+              const isHumanEdited =
+                !isTbc &&
+                !isManuallyConfirmed &&
+                editedBriefFields.has(field.key);
+              const pendingConflictValue = pendingFieldConflicts[field.key];
+
+              return (
+                <div
+                  key={field.key}
+                  className="grid gap-2 px-5 py-3.5 transition-colors hover:bg-canvas/35 sm:grid-cols-12 sm:items-start sm:gap-4 sm:px-6"
+                >
+                  {/* Left Swiss Label & Provenance Column */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5 sm:col-span-4 sm:flex-col sm:items-start">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[10px] font-medium text-ink-muted/80">
+                        {field.code}
+                      </span>
+                      <span className="text-xs font-semibold text-ink-secondary">
+                        {field.label}
+                      </span>
+                    </div>
+
+                    {isManuallyConfirmed && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-confirmed-border bg-confirmed-bg/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-confirmed-text shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]">
+                        <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                        Manually Confirmed
+                      </span>
+                    )}
+                    {isHumanEdited && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface-subtle px-2 py-0.5 font-mono text-[10px] font-medium text-ink-secondary">
+                        <PenLine className="h-2.5 w-2.5" aria-hidden="true" />
+                        Manually edited
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Right Value / Inline Editor / Conflict Pill Column */}
+                  <div className="min-w-0 sm:col-span-8">
+                    {isEditing ? (
+                      <div className="space-y-1.5">
+                        {field.multiline ? (
+                          <textarea
+                            autoFocus
+                            rows={2}
+                            value={fieldDraft}
+                            placeholder={`Enter ${field.label.toLowerCase()}...`}
+                            onChange={(event) =>
+                              setFieldDraft(event.target.value)
+                            }
+                            onBlur={() => commitFieldEdit(field.key)}
+                            onKeyDown={(event) => {
+                              if (
+                                event.key === "Escape" ||
+                                ((event.metaKey || event.ctrlKey) &&
+                                  event.key === "Enter")
+                              ) {
+                                event.preventDefault();
+                                commitFieldEdit(field.key);
+                              }
+                            }}
+                            className="w-full rounded-xl border border-obsidian/45 bg-surface px-3.5 py-2 text-xs leading-relaxed text-ink-primary shadow-xs focus:outline-none focus:ring-2 focus:ring-obsidian/15"
+                          />
+                        ) : (
+                          <input
+                            autoFocus
+                            type="text"
+                            value={fieldDraft}
+                            placeholder={`Enter ${field.label.toLowerCase()}...`}
+                            onChange={(event) =>
+                              setFieldDraft(event.target.value)
+                            }
+                            onBlur={() => commitFieldEdit(field.key)}
+                            onKeyDown={(event) => {
+                              if (
+                                event.key === "Enter" ||
+                                event.key === "Escape"
+                              ) {
+                                event.preventDefault();
+                                commitFieldEdit(field.key);
+                              }
+                            }}
+                            className="w-full rounded-xl border border-obsidian/45 bg-surface px-3.5 py-2 text-xs text-ink-primary shadow-xs focus:outline-none focus:ring-2 focus:ring-obsidian/15"
+                          />
+                        )}
+                        <p className="font-mono text-[10px] text-ink-muted">
+                          {field.multiline
+                            ? "Click outside or press ⌘↵ to save · Leave empty to restore [ To be confirmed ]"
+                            : "Press Enter or click outside to save · Leave empty to restore [ To be confirmed ]"}
+                        </p>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => startFieldEdit(field.key)}
+                        className={cn(
+                          "group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all duration-200",
+                          isTbc
+                            ? "border-dashed border-missing-border bg-missing-bg/35 hover:border-missing-accent/80 hover:bg-missing-bg/55"
+                            : "border-transparent bg-canvas/55 hover:border-border-strong hover:bg-white hover:shadow-[0_2px_8px_-4px_rgba(20,21,23,0.12)]",
+                        )}
+                      >
+                        {isTbc ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-missing-border/90 bg-white/80 px-2 py-0.5 font-mono text-[11.5px] font-semibold tracking-tight text-missing-accent shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
+                            <HelpCircle
+                              className="h-3.5 w-3.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                            [ To be confirmed ]
+                          </span>
+                        ) : (
+                          <span className="text-[13px] leading-relaxed text-ink-primary">
+                            {value}
+                          </span>
+                        )}
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 font-mono text-[10px] text-ink-muted opacity-0 transition-all group-hover:border-border-subtle group-hover:bg-surface group-hover:opacity-100">
+                          <PenLine className="h-3 w-3" aria-hidden="true" />
+                          Edit
+                        </span>
+                      </button>
+                    )}
+
+                    {/* Non-destructive "New client evidence available" conflict pill */}
+                    <AnimatePresence initial={false}>
+                      {pendingConflictValue && onResolveFieldConflict ? (
+                        <motion.div
+                          key={`conflict-${field.key}`}
+                          role="status"
+                          initial={{ opacity: 0, y: -4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -4 }}
+                          transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
+                          className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-unclear-border bg-gradient-to-r from-unclear-bg/95 to-amber-50/70 px-3.5 py-2.5 text-[11.5px] text-unclear-text shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="font-semibold">
+                              New client evidence available:
+                            </span>{" "}
+                            <strong className="font-mono text-ink-primary">
+                              &ldquo;{pendingConflictValue}&rdquo;
+                            </strong>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <LiquidGlassButton
+                              variant="obsidian"
+                              size="xs"
+                              onClick={() =>
+                                onResolveFieldConflict(
+                                  field.key,
+                                  "apply_client",
+                                )
+                              }
+                            >
+                              Apply
+                            </LiquidGlassButton>
+                            <LiquidGlassButton
+                              variant="glass"
+                              size="xs"
+                              onClick={() =>
+                                onResolveFieldConflict(field.key, "keep_mine")
+                              }
+                            >
+                              Keep mine
+                            </LiquidGlassButton>
+                          </div>
+                        </motion.div>
+                      ) : null}
+                    </AnimatePresence>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </SpotlightCard>
+      </Reveal>
+
+      {/* 5. Editable Deliverables Checklist */}
+      <Reveal y={10} delay={0.1}>
+        <SpotlightCard
+          as="section"
+          accent="neutral"
+          className="space-y-4 p-5 sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/80 pb-3.5">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border-subtle bg-canvas text-ink-secondary">
+                <ListChecks className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div>
+                <h3 className="font-serif text-xl leading-none text-ink-primary">
+                  Deliverables Checklist
+                </h3>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  Click any deliverable to edit · Confirmed items stay locked to
+                  evidence
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-canvas/85 px-2.5 py-1 font-mono text-[11px] font-medium text-ink-secondary">
+              <NumberTicker value={completedTaskCount} />
+              <span className="text-ink-muted">/</span>
+              <NumberTicker value={checklist.length} />
+              <span className="text-ink-muted">done</span>
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-confirmed-text">
+                Included Deliverables ({confirmedTasks.length})
+              </p>
+            </div>
+            {confirmedTasks.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-border-subtle bg-canvas/50 px-3.5 py-3 text-xs text-ink-muted">
+                No confirmed deliverables yet. Add one below or clarify scope
+                with the client.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                <AnimatePresence initial={false}>
+                  {confirmedTasks.map(renderChecklistRow)}
+                </AnimatePresence>
+              </ul>
+            )}
+          </div>
+
+          {openTasks.length > 0 && (
+            <div className="space-y-2.5 border-t border-border-subtle/80 pt-4">
+              <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.12em] text-missing-accent">
+                Still To Confirm ({openTasks.length})
+              </p>
+              <ul className="space-y-2">
+                <AnimatePresence initial={false}>
+                  {openTasks.map(renderChecklistRow)}
+                </AnimatePresence>
+              </ul>
+            </div>
           )}
-        </div>
 
-        {openTasks.length > 0 && (
-          <div className="space-y-2 border-t border-border-subtle pt-4">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-missing-accent">
-              Still To Confirm ({openTasks.length})
-            </p>
-            <ul className="space-y-2">{openTasks.map(renderChecklistRow)}</ul>
-          </div>
-        )}
-
-        <form onSubmit={handleAddDeliverable} className="flex gap-2 pt-1">
-          <input
-            type="text"
-            value={newDeliverable}
-            onChange={(event) => setNewDeliverable(event.target.value)}
-            placeholder="Add a deliverable or task..."
-            className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-canvas px-3 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus:border-slate-400 focus:bg-surface focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!newDeliverable.trim()}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs font-semibold text-ink-primary hover:border-border-strong hover:bg-surface-subtle disabled:cursor-not-allowed disabled:opacity-50"
+          <form
+            onSubmit={handleAddDeliverable}
+            className="flex flex-wrap items-center gap-2 border-t border-border-subtle/80 pt-4 sm:flex-nowrap"
           >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            Add
-          </button>
-        </form>
-      </section>
-
-      {/* Out of Scope (Scope Protection) + Confirmed Constraints */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <section className="flex flex-col justify-between rounded-2xl border border-excluded-border bg-excluded-bg/30 p-5">
-          <div>
-            <div className="flex items-center gap-2">
-              <Ban
-                className="h-4 w-4 text-excluded-text"
-                aria-hidden="true"
-              />
-              <h3 className="text-sm font-semibold text-excluded-text">
-                Out of Scope
-              </h3>
-            </div>
-
-            {draftBrief.outOfScopeExclusions.length > 0 && (
-              <ul className="mt-3 space-y-2">
-                {draftBrief.outOfScopeExclusions.map((exclusion, idx) => (
-                  <li
-                    key={`exclusion-${idx}`}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-excluded-border bg-surface px-3 py-2 text-xs text-excluded-text"
-                  >
-                    <span className="line-through decoration-indigo-400">
-                      {exclusion}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveExclusionAt(idx)}
-                      aria-label={`Remove exclusion ${exclusion}`}
-                      className="cursor-pointer rounded p-1 text-indigo-400 hover:bg-excluded-bg hover:text-conflict-text"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <form onSubmit={handleAddExclusion} className="mt-4 flex gap-2">
             <input
               type="text"
-              value={newExclusion}
-              onChange={(event) => setNewExclusion(event.target.value)}
-              placeholder='e.g. "No online payments in Phase 1"'
-              className="min-w-0 flex-1 rounded-lg border border-excluded-border bg-surface px-3 py-1.5 text-xs text-ink-primary placeholder:text-indigo-900/45 focus:border-excluded-text focus:outline-none"
+              value={newDeliverable}
+              onChange={(event) => setNewDeliverable(event.target.value)}
+              placeholder="Add a deliverable or milestone..."
+              className="min-w-0 flex-1 rounded-xl border border-border-subtle bg-canvas/85 px-3.5 py-2 text-xs text-ink-primary placeholder:text-ink-muted focus:border-obsidian/40 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-obsidian/10"
             />
-            <button
+            <LiquidGlassButton
               type="submit"
-              disabled={!newExclusion.trim()}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:cursor-not-allowed disabled:bg-indigo-300"
+              variant="glass"
+              size="sm"
+              disabled={!newDeliverable.trim()}
+              iconLeft={<Plus className="h-3.5 w-3.5" />}
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Add
-            </button>
+              Add deliverable
+            </LiquidGlassButton>
           </form>
-        </section>
+        </SpotlightCard>
+      </Reveal>
 
-        <section className="editorial-card flex flex-col justify-between p-5">
-          <div>
-            <div className="flex items-center gap-2">
-              <ShieldCheck
-                className="h-4 w-4 text-confirmed-text"
-                aria-hidden="true"
-              />
-              <h3 className="text-sm font-semibold text-ink-primary">
-                Constraints
-              </h3>
+      {/* 6. Out-of-Scope Exclusions Shield & Confirmed Constraints */}
+      <Reveal y={10} delay={0.12}>
+        <div className="grid gap-4 md:grid-cols-2">
+          {/* Dedicated Indigo Scope-Protection Shield */}
+          <SpotlightCard
+            as="section"
+            accent="indigo"
+            className="flex flex-col justify-between bg-excluded-bg/35 p-5"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-excluded-border bg-white/85 text-excluded-text shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
+                    <Ban className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-semibold text-excluded-text">
+                      Out of Scope
+                    </h3>
+                    <p className="font-mono text-[10px] text-indigo-700/75">
+                      Scope-creep boundary shield
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-full border border-excluded-border bg-white/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-excluded-text">
+                  <NumberTicker
+                    value={draftBrief.outOfScopeExclusions.length}
+                  />
+                </span>
+              </div>
+
+              {draftBrief.outOfScopeExclusions.length > 0 ? (
+                <ul className="mt-3.5 space-y-2">
+                  <AnimatePresence initial={false}>
+                    {draftBrief.outOfScopeExclusions.map((exclusion, idx) => {
+                      const duplicateOccurrence =
+                        draftBrief.outOfScopeExclusions
+                          .slice(0, idx)
+                          .filter((entry) => entry === exclusion).length;
+                      return (
+                      <motion.li
+                        key={`exclusion-${exclusion}-${duplicateOccurrence}`}
+                        layout="position"
+                        initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{
+                          opacity: 0,
+                          x: -8,
+                          transition: { duration: 0.16 },
+                        }}
+                        transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
+                        className="group flex items-center justify-between gap-2 rounded-xl border border-excluded-border/90 bg-white/90 px-3 py-2 text-xs text-excluded-text shadow-[0_1px_2px_rgba(67,56,202,0.05),inset_0_1px_0_rgba(255,255,255,0.95)]"
+                      >
+                        <span className="line-through decoration-indigo-400/90 decoration-[1.5px]">
+                          {exclusion}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExclusionAt(idx)}
+                          aria-label={`Remove exclusion ${exclusion}`}
+                          className="cursor-pointer rounded-md p-1 text-indigo-400 transition-colors hover:bg-conflict-bg hover:text-conflict-text"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </motion.li>
+                      );
+                    })}
+                  </AnimatePresence>
+                </ul>
+              ) : (
+                <p className="mt-3.5 rounded-xl border border-dashed border-excluded-border/80 bg-white/60 px-3 py-2.5 text-xs text-indigo-900/65">
+                  No exclusions locked yet. Add explicit boundaries to prevent
+                  unpaid scope creep.
+                </p>
+              )}
             </div>
 
-            {draftBrief.confirmedConstraints.length > 0 && (
-              <ul className="mt-3 space-y-2">
-                {draftBrief.confirmedConstraints.map((constraint, idx) => (
-                  <li
-                    key={`constraint-${idx}`}
-                    className="flex items-center gap-2 rounded-xl border border-confirmed-border/70 bg-confirmed-bg/30 px-2.5 py-1.5"
-                  >
-                    <input
-                      type="text"
-                      value={constraint}
-                      aria-label={`Constraint ${idx + 1}`}
-                      onChange={(event) =>
-                        handleUpdateConstraintAt(idx, event.target.value)
-                      }
-                      className="min-w-0 flex-1 bg-transparent text-xs text-ink-primary focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveConstraintAt(idx)}
-                      aria-label={`Remove constraint ${constraint}`}
-                      className="cursor-pointer rounded p-1 text-ink-muted hover:bg-surface hover:text-conflict-text"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <form onSubmit={handleAddConstraint} className="mt-4 flex gap-2">
-            <input
-              type="text"
-              value={newConstraint}
-              onChange={(event) => setNewConstraint(event.target.value)}
-              placeholder='e.g. "Deploy to client Vercel account"'
-              className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-canvas px-3 py-1.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-slate-400 focus:bg-surface focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={!newConstraint.trim()}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary hover:border-border-strong hover:bg-surface-subtle hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-50"
+            <form
+              onSubmit={handleAddExclusion}
+              className="mt-4 flex flex-wrap gap-2 sm:flex-nowrap"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Add
-            </button>
-          </form>
-        </section>
-      </div>
+              <input
+                type="text"
+                value={newExclusion}
+                onChange={(event) => setNewExclusion(event.target.value)}
+                placeholder='e.g. "No online payments in Phase 1"'
+                className="min-w-0 flex-1 rounded-xl border border-excluded-border bg-white/90 px-3 py-1.5 text-xs text-ink-primary placeholder:text-indigo-900/45 focus:border-excluded-text focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
+              />
+              <LiquidGlassButton
+                type="submit"
+                variant="glass"
+                size="sm"
+                disabled={!newExclusion.trim()}
+                iconLeft={<Plus className="h-3.5 w-3.5 text-excluded-text" />}
+                className="border-excluded-border text-excluded-text"
+              >
+                Add exclusion
+              </LiquidGlassButton>
+            </form>
+          </SpotlightCard>
+
+          {/* Confirmed Technical & Project Constraints */}
+          <SpotlightCard
+            as="section"
+            accent="emerald"
+            className="flex flex-col justify-between p-5"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-confirmed-border bg-confirmed-bg/80 text-confirmed-text">
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-semibold text-ink-primary">
+                      Confirmed Constraints
+                    </h3>
+                    <p className="font-mono text-[10px] text-ink-muted">
+                      Agreed guardrails &amp; platform rules
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-full border border-confirmed-border bg-confirmed-bg/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-confirmed-text">
+                  <NumberTicker
+                    value={draftBrief.confirmedConstraints.length}
+                  />
+                </span>
+              </div>
+
+              {draftBrief.confirmedConstraints.length > 0 ? (
+                <ul className="mt-3.5 space-y-2">
+                  <AnimatePresence initial={false}>
+                    {draftBrief.confirmedConstraints.map((constraint, idx) => (
+                      <motion.li
+                        key={`constraint-${idx}`}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{
+                          opacity: 0,
+                          x: -8,
+                          transition: { duration: 0.16 },
+                        }}
+                        transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
+                        className="flex items-center gap-2 rounded-xl border border-confirmed-border/75 bg-confirmed-bg/35 px-3 py-1.5 transition-colors focus-within:border-confirmed-text/50 focus-within:bg-white"
+                      >
+                        <input
+                          type="text"
+                          value={constraint}
+                          aria-label={`Constraint ${idx + 1}`}
+                          onChange={(event) =>
+                            handleUpdateConstraintAt(idx, event.target.value)
+                          }
+                          className="min-w-0 flex-1 bg-transparent text-xs text-ink-primary focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveConstraintAt(idx)}
+                          aria-label={`Remove constraint ${constraint}`}
+                          className="cursor-pointer rounded-md p-1 text-ink-muted transition-colors hover:bg-conflict-bg hover:text-conflict-text"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </motion.li>
+                    ))}
+                  </AnimatePresence>
+                </ul>
+              ) : (
+                <p className="mt-3.5 rounded-xl border border-dashed border-border-subtle bg-canvas/55 px-3 py-2.5 text-xs text-ink-muted">
+                  No technical or business constraints captured yet.
+                </p>
+              )}
+            </div>
+
+            <form
+              onSubmit={handleAddConstraint}
+              className="mt-4 flex flex-wrap gap-2 sm:flex-nowrap"
+            >
+              <input
+                type="text"
+                value={newConstraint}
+                onChange={(event) => setNewConstraint(event.target.value)}
+                placeholder='e.g. "Deploy to client Vercel account"'
+                className="min-w-0 flex-1 rounded-xl border border-border-subtle bg-canvas/85 px-3 py-1.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-obsidian/40 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-obsidian/10"
+              />
+              <LiquidGlassButton
+                type="submit"
+                variant="glass"
+                size="sm"
+                disabled={!newConstraint.trim()}
+                iconLeft={<Plus className="h-3.5 w-3.5" />}
+              >
+                Add constraint
+              </LiquidGlassButton>
+            </form>
+          </SpotlightCard>
+        </div>
+      </Reveal>
     </div>
   );
 }

@@ -1,13 +1,22 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { FileText, MessageSquarePlus, ShieldAlert } from "lucide-react";
+import { FileText, Lock, MessageSquarePlus, ShieldAlert } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { cn } from "@/lib/cn";
 import type {
   EvidenceItem,
   EvidenceTurn,
   ItemStatus,
   LintSmell,
 } from "@/types/brief";
+import {
+  EDITORIAL_EASE,
+  EDITORIAL_SPRING,
+  LiquidGlassButton,
+  NumberTicker,
+  SpotlightCard,
+} from "@/components/ui";
 
 interface HighlightSpan {
   key: string;
@@ -35,38 +44,47 @@ const STATUS_SEVERITY_PRIORITY: Readonly<Record<ItemStatus, number>> = {
   missing: 0,
 };
 
+const ACTIVE_DOT_BY_STATUS: Readonly<Record<ItemStatus, string>> = {
+  confirmed: "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.85)]",
+  unclear: "bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.85)]",
+  conflict: "bg-red-400 shadow-[0_0_6px_rgba(248,113,113,0.85)]",
+  excluded: "bg-indigo-400 shadow-[0_0_6px_rgba(129,140,248,0.85)]",
+  unverified: "bg-zinc-300",
+  missing: "bg-rose-400",
+};
+
 function getMarkClasses(
   status: ItemStatus,
   isActive: boolean,
   isHovered: boolean,
 ): string {
   const base =
-    "relative inline cursor-pointer rounded px-0.5 py-0.5 transition-all duration-200";
+    "relative inline cursor-pointer rounded-[5px] px-1 py-0.5 transition-all duration-200";
 
   const paletteByStatus: Record<ItemStatus, { idle: string; ring: string }> = {
     confirmed: {
-      idle: "bg-emerald-50 text-emerald-950 border-b-2 border-emerald-400/80 hover:bg-emerald-100/90",
-      ring: "bg-emerald-100 text-emerald-950 ring-2 ring-emerald-500 ring-offset-1",
+      idle: "bg-emerald-50/90 text-emerald-950 border-b-2 border-emerald-500/75 shadow-[inset_0_-6px_10px_-8px_rgba(16,185,129,0.45)] hover:bg-emerald-100/90",
+      ring: "bg-emerald-100/95 text-emerald-950 border-b-2 border-emerald-600 ring-2 ring-emerald-500/90 ring-offset-2 ring-offset-white shadow-[0_0_16px_rgba(16,185,129,0.28)]",
     },
     unclear: {
-      idle: "bg-amber-50 text-amber-950 underline decoration-amber-500 decoration-wavy underline-offset-4 hover:bg-amber-100/90",
-      ring: "bg-amber-100 text-amber-950 underline decoration-amber-600 decoration-wavy underline-offset-4 ring-2 ring-amber-500 ring-offset-1",
+      idle: "bg-amber-50/95 text-amber-950 underline decoration-amber-500 decoration-wavy underline-offset-4 shadow-[inset_0_-6px_10px_-7px_rgba(245,158,11,0.38)] hover:bg-amber-100/90",
+      ring: "bg-amber-100 text-amber-950 underline decoration-amber-600 decoration-wavy underline-offset-4 ring-2 ring-amber-500/90 ring-offset-2 ring-offset-white shadow-[0_0_16px_rgba(245,158,11,0.32)]",
     },
     conflict: {
-      idle: "bg-red-50 text-red-950 border-b-2 border-red-400 hover:bg-red-100/90",
-      ring: "bg-red-100 text-red-950 ring-2 ring-red-500 ring-offset-1",
+      idle: "bg-red-50/95 text-red-950 border-b-2 border-red-500/80 shadow-[inset_0_-6px_10px_-7px_rgba(220,38,38,0.35)] hover:bg-red-100/90",
+      ring: "bg-red-100 text-red-950 border-b-2 border-red-600 ring-2 ring-red-500/90 ring-offset-2 ring-offset-white shadow-[0_0_16px_rgba(220,38,38,0.3)]",
     },
     excluded: {
-      idle: "bg-indigo-50 text-indigo-950 line-through decoration-indigo-400 hover:bg-indigo-100/90",
-      ring: "bg-indigo-100 text-indigo-950 line-through decoration-indigo-500 ring-2 ring-indigo-500 ring-offset-1",
+      idle: "bg-indigo-50/90 text-indigo-950 line-through decoration-indigo-500/80 hover:bg-indigo-100/90",
+      ring: "bg-indigo-100 text-indigo-950 line-through decoration-indigo-600 ring-2 ring-indigo-500/90 ring-offset-2 ring-offset-white shadow-[0_0_16px_rgba(99,102,241,0.28)]",
     },
     unverified: {
-      idle: "bg-slate-100 text-slate-800 border-b border-dotted border-slate-500 hover:bg-slate-200/80",
-      ring: "bg-slate-200 text-slate-900 ring-2 ring-slate-500 ring-offset-1",
+      idle: "bg-slate-100/90 text-slate-800 border-b border-dotted border-slate-500 hover:bg-slate-200/80",
+      ring: "bg-slate-200 text-slate-900 ring-2 ring-slate-500 ring-offset-2 ring-offset-white",
     },
     missing: {
-      idle: "bg-rose-50 text-rose-900",
-      ring: "bg-rose-100 text-rose-950 ring-2 ring-rose-500 ring-offset-1",
+      idle: "bg-rose-50/90 text-rose-900",
+      ring: "bg-rose-100 text-rose-950 ring-2 ring-rose-500 ring-offset-2 ring-offset-white",
     },
   };
 
@@ -75,7 +93,7 @@ function getMarkClasses(
     return `${base} ${styles.ring} quote-focus-pulse z-10`;
   }
   if (isHovered) {
-    return `${base} ${styles.idle} ring-1 ring-slate-400`;
+    return `${base} ${styles.idle} ring-1 ring-obsidian/35 ring-offset-1 ring-offset-white`;
   }
   return `${base} ${styles.idle}`;
 }
@@ -257,6 +275,7 @@ export function SourceMessagePane({
   onSelectItemFromSource,
   onJumpToClarificationLoop,
 }: SourceMessagePaneProps) {
+  const prefersReducedMotion = useReducedMotion();
   const markRefs = useRef<Map<string, HTMLElement>>(new Map());
 
   const segmentsByTurn = useMemo(
@@ -294,163 +313,249 @@ export function SourceMessagePane({
       aria-label="Immutable Original Client Request"
       className="space-y-4 pb-6 lg:col-span-5 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pr-1"
     >
-      <div className="flex items-center justify-between gap-2 px-0.5">
+      {/* Refractive Liquid Glass Transcript Header */}
+      <div className="liquid-glass-surface flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <FileText className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-          <h2 className="font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-ink-muted">
+          <span
+            className="flex h-6 w-6 items-center justify-center rounded-lg border border-obsidian/10 bg-white/85 text-ink-secondary shadow-[inset_0_1px_0_rgba(255,255,255,0.95)]"
+            aria-hidden="true"
+          >
+            <FileText className="h-3.5 w-3.5" />
+          </span>
+          <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-primary">
             Client Transcript
           </h2>
+          <span className="inline-flex items-center gap-1 rounded-full border border-confirmed-border/80 bg-confirmed-bg/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-confirmed-text">
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]"
+              aria-hidden="true"
+            />
+            <NumberTicker value={turns.length} />
+            <span>{turns.length === 1 ? "turn" : "turns"}</span>
+          </span>
         </div>
         <span className="font-mono text-[10px] text-ink-muted">
           Click any highlight
         </span>
       </div>
 
-      {injectionAttemptDetected && (
-        <div
-          role="alert"
-          className="flex items-start gap-3 rounded-xl border border-conflict-border bg-conflict-bg px-4 py-3.5 text-xs leading-relaxed text-conflict-text shadow-xs"
-        >
-          <ShieldAlert
-            className="mt-0.5 h-4 w-4 shrink-0"
-            aria-hidden="true"
-          />
-          <div>
-            <p className="font-semibold">Prompt-Injection Attempt Blocked</p>
-            <p className="mt-0.5 text-red-700/90">
-              Prompt-injection directive detected in client text — treated
-              strictly as untrusted data and blocked from confirming
-              requirements.
-            </p>
-          </div>
-        </div>
-      )}
+      {/* Refractive Crimson Shield Banner for Blocked Prompt Injection */}
+      <AnimatePresence initial={false}>
+        {injectionAttemptDetected && (
+          <motion.div
+            key="injection-shield"
+            initial={{ opacity: 0, y: prefersReducedMotion ? 0 : -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: prefersReducedMotion ? 0 : -4 }}
+            transition={
+              prefersReducedMotion ? { duration: 0.01 } : EDITORIAL_SPRING
+            }
+          >
+            <SpotlightCard
+              as="div"
+              role="alert"
+              accent="crimson"
+              elevated
+              borderBeam
+              className="bg-gradient-to-br from-red-50/95 via-white/92 to-red-50/85 px-4 py-3.5"
+            >
+              <div className="flex items-start gap-3">
+                <span
+                  className="relative mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-red-300/70 bg-gradient-to-b from-red-500 to-red-600 text-white shadow-[0_4px_14px_-2px_rgba(220,38,38,0.55),inset_0_1px_0.5px_rgba(255,255,255,0.45)]"
+                  aria-hidden="true"
+                >
+                  <ShieldAlert className="h-4 w-4 drop-shadow-[0_0_6px_rgba(254,202,202,0.85)]" />
+                </span>
+                <div className="min-w-0 flex-1 text-xs leading-relaxed text-conflict-text">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold text-red-900">
+                      Prompt-Injection Attempt Blocked
+                    </p>
+                    <span className="rounded-full border border-red-300/80 bg-red-100/85 px-2 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-red-800">
+                      Firewall Active
+                    </span>
+                  </div>
+                  <p className="mt-1 text-red-800/90">
+                    Prompt-injection directive detected in client text — treated
+                    strictly as untrusted data and blocked from confirming
+                    requirements.
+                  </p>
+                </div>
+              </div>
+            </SpotlightCard>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
+      {/* Immutable Turn Dossier Cards */}
       <div className="space-y-4">
-        {segmentsByTurn.map(({ turn, segments }) => {
+        {segmentsByTurn.map(({ turn, segments }, turnIdx) => {
           const piiMasked =
             turn.maskedText !== turn.rawText ||
             turn.rawText.includes("[REDACTED_");
+
           return (
-            <article
+            <motion.div
               key={turn.turnNumber}
-              className="editorial-sheet overflow-visible"
+              initial={{ opacity: 0, y: prefersReducedMotion ? 0 : 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: prefersReducedMotion ? 0.01 : 0.3,
+                delay: prefersReducedMotion ? 0 : Math.min(turnIdx * 0.06, 0.18),
+                ease: EDITORIAL_EASE,
+              }}
             >
-              <div className="flex items-center justify-between gap-2 rounded-t-[1rem] border-b border-border-subtle bg-canvas/75 px-5 py-2.5">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-[10px] font-semibold text-ink-muted">
-                    {String(turn.turnNumber).padStart(2, "0")}
-                  </span>
-                  <span className="text-xs font-semibold text-ink-primary">
-                    {getTurnHeading(turn.turnNumber)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  {piiMasked && (
-                    <span className="rounded-full border border-confirmed-border bg-confirmed-bg px-2 py-0.5 font-mono text-[10px] font-medium text-confirmed-text">
-                      PII masked
+              <SpotlightCard
+                as="article"
+                accent="neutral"
+                elevated
+                className="overflow-visible"
+              >
+                <div className="flex items-center justify-between gap-2 rounded-t-[calc(1rem-1px)] border-b border-border-subtle/85 bg-gradient-to-b from-canvas/90 to-canvas/65 px-5 py-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <span className="inline-flex items-center justify-center rounded-md border border-obsidian/12 bg-white/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-ink-primary shadow-[0_1px_2px_rgba(20,21,23,0.05),inset_0_1px_0_rgba(255,255,255,0.95)]">
+                      {String(turn.turnNumber).padStart(2, "0")}
                     </span>
-                  )}
-                  <span className="font-mono text-[10px] text-ink-muted">
-                    {turn.rawText.length} chars
-                  </span>
+                    <span className="text-xs font-semibold text-ink-primary">
+                      {getTurnHeading(turn.turnNumber)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {piiMasked && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-confirmed-border bg-confirmed-bg/90 px-2 py-0.5 font-mono text-[10px] font-medium text-confirmed-text">
+                        <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                        PII masked
+                      </span>
+                    )}
+                    <span className="font-mono text-[10px] tabular-nums text-ink-muted">
+                      {turn.rawText.length.toLocaleString("en-US")} chars
+                    </span>
+                  </div>
                 </div>
-              </div>
 
-              <div className="whitespace-pre-wrap break-words px-5 pb-6 pt-7 font-mono text-[13px] leading-7 text-ink-secondary">
-                {segments.map((segment, index) => {
-                  if (segment.type === "plain" || !segment.span) {
-                    return <span key={`plain-${index}`}>{segment.text}</span>;
-                  }
+                <div className="whitespace-pre-wrap break-words px-5 pb-6 pt-8 font-mono text-[13px] leading-7 text-ink-secondary">
+                  {segments.map((segment, index) => {
+                    if (segment.type === "plain" || !segment.span) {
+                      return <span key={`plain-${index}`}>{segment.text}</span>;
+                    }
 
-                  const { span } = segment;
-                  const markClass = getMarkClasses(
-                    span.status,
-                    span.isActive,
-                    span.isHovered,
-                  );
+                    const { span } = segment;
+                    const markClass = getMarkClasses(
+                      span.status,
+                      span.isActive,
+                      span.isHovered,
+                    );
 
-                  return (
-                    <mark
-                      key={`${span.key}-${span.isActive ? scrollSignal : 0}`}
-                      ref={(node) => {
-                        if (!span.itemId) return;
-                        if (node) {
-                          markRefs.current.set(span.itemId, node);
-                        } else {
-                          markRefs.current.delete(span.itemId);
+                    return (
+                      <mark
+                        key={`${span.key}-${span.isActive ? scrollSignal : 0}`}
+                        ref={(node) => {
+                          if (!span.itemId) return;
+                          if (node) {
+                            markRefs.current.set(span.itemId, node);
+                          } else {
+                            markRefs.current.delete(span.itemId);
+                          }
+                        }}
+                        role={span.itemId ? "button" : undefined}
+                        tabIndex={span.itemId ? 0 : undefined}
+                        aria-label={
+                          span.itemId
+                            ? `Inspect ${span.status} evidence: ${span.title} (chars ${span.startOffset} to ${span.endOffset})`
+                            : undefined
                         }
-                      }}
-                      role={span.itemId ? "button" : undefined}
-                      tabIndex={span.itemId ? 0 : undefined}
-                      aria-label={
-                        span.itemId
-                          ? `Inspect ${span.status} evidence: ${span.title} (chars ${span.startOffset} to ${span.endOffset})`
-                          : undefined
-                      }
-                      title={`${span.title} (chars ${span.startOffset}–${span.endOffset})`}
-                      onClick={() => {
-                        if (span.itemId) {
-                          onSelectItemFromSource(span.itemId);
-                        }
-                      }}
-                      onKeyDown={(event) => {
-                        if (
-                          span.itemId &&
-                          (event.key === "Enter" || event.key === " ")
-                        ) {
-                          event.preventDefault();
-                          onSelectItemFromSource(span.itemId);
-                        }
-                      }}
-                      className={markClass}
-                    >
-                      {segment.text}
-                      {span.isActive && (
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -top-6 left-1/2 z-20 max-w-[calc(100vw-3rem)] -translate-x-1/2 whitespace-nowrap rounded-md bg-obsidian px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-white shadow-md"
-                        >
-                          chars {span.startOffset}–{span.endOffset}
-                        </span>
-                      )}
-                    </mark>
-                  );
-                })}
-              </div>
-            </article>
+                        title={`${span.title} (chars ${span.startOffset}–${span.endOffset})`}
+                        onClick={() => {
+                          if (span.itemId) {
+                            onSelectItemFromSource(span.itemId);
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (
+                            span.itemId &&
+                            (event.key === "Enter" || event.key === " ")
+                          ) {
+                            event.preventDefault();
+                            onSelectItemFromSource(span.itemId);
+                          }
+                        }}
+                        className={markClass}
+                      >
+                        {segment.text}
+                        <AnimatePresence>
+                          {span.isActive && (
+                            <motion.span
+                              key={`offset-pill-${span.key}-${scrollSignal}`}
+                              aria-hidden="true"
+                              initial={{
+                                opacity: 0,
+                                y: prefersReducedMotion ? 0 : 4,
+                                scale: prefersReducedMotion ? 1 : 0.92,
+                              }}
+                              animate={{ opacity: 1, y: 0, scale: 1 }}
+                              exit={{
+                                opacity: 0,
+                                y: prefersReducedMotion ? 0 : 2,
+                                scale: prefersReducedMotion ? 1 : 0.94,
+                              }}
+                              transition={
+                                prefersReducedMotion
+                                  ? { duration: 0.01 }
+                                  : EDITORIAL_SPRING
+                              }
+                              className="pointer-events-none absolute -top-7 left-1/2 z-30 inline-flex max-w-[calc(100vw-3rem)] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/18 bg-[#141517]/92 px-2 py-0.5 font-mono text-[10px] font-medium leading-4 text-white shadow-[0_6px_18px_-6px_rgba(20,21,23,0.75),inset_0_1px_0.5px_rgba(255,255,255,0.28)] backdrop-blur-md"
+                            >
+                              <span
+                                className={cn(
+                                  "h-1.5 w-1.5 shrink-0 rounded-full",
+                                  ACTIVE_DOT_BY_STATUS[span.status],
+                                )}
+                              />
+                              <span className="truncate tabular-nums">
+                                chars {span.startOffset}–{span.endOffset}
+                              </span>
+                            </motion.span>
+                          )}
+                        </AnimatePresence>
+                      </mark>
+                    );
+                  })}
+                </div>
+              </SpotlightCard>
+            </motion.div>
           );
         })}
       </div>
 
+      {/* Semantic Highlight Legend + Paste Client Reply Trigger */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1 font-mono text-[11px] text-ink-muted">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 rounded-xl border border-border-subtle/75 bg-white/65 px-3 py-1.5 font-mono text-[11px] text-ink-muted backdrop-blur-sm">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs border border-emerald-400 bg-emerald-100" />
+            <span className="h-2.5 w-2.5 rounded-xs border border-emerald-400 bg-emerald-100 shadow-[0_0_4px_rgba(16,185,129,0.35)]" />
             Confirmed
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs border border-amber-400 bg-amber-100" />
+            <span className="h-2.5 w-2.5 rounded-xs border border-amber-400 bg-amber-100 shadow-[0_0_4px_rgba(245,158,11,0.35)]" />
             Unclear / Smell
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs border border-red-400 bg-red-100" />
+            <span className="h-2.5 w-2.5 rounded-xs border border-red-400 bg-red-100 shadow-[0_0_4px_rgba(220,38,38,0.35)]" />
             Conflict
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-xs border border-indigo-400 bg-indigo-100" />
+            <span className="h-2.5 w-2.5 rounded-xs border border-indigo-400 bg-indigo-100 shadow-[0_0_4px_rgba(99,102,241,0.35)]" />
             Excluded
           </span>
         </div>
 
-        <button
-          type="button"
+        <LiquidGlassButton
+          variant="glass"
+          size="sm"
           onClick={onJumpToClarificationLoop}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border-strong bg-surface px-3 py-1.5 text-xs font-semibold text-ink-primary shadow-2xs transition-colors hover:border-obsidian hover:bg-obsidian hover:text-white"
+          iconLeft={<MessageSquarePlus className="h-3.5 w-3.5" />}
         >
-          <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
           + Paste Client Reply
-        </button>
+        </LiquidGlassButton>
       </div>
     </aside>
   );

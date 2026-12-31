@@ -2,18 +2,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  CheckCircle2,
   Link2,
-  Loader2,
   MessageSquarePlus,
   RefreshCw,
   Smartphone,
   Sparkles,
 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useToast } from "@/hooks/useToast";
 import { buildShareableReplyUrl } from "@/lib/microCardLink";
 import type { ClientQuestion, EvidenceTurn } from "@/types/brief";
 import { ClientMicroCardModal } from "@/components/ClientMicroCardModal";
 import { ToastBanner } from "@/components/ToastBanner";
+import {
+  EDITORIAL_EASE,
+  LiquidGlassButton,
+  SpotlightCard,
+} from "@/components/ui";
 
 export const SIMULATED_CLINIC_CLIENT_REPLY =
   "We need 5 pages (Home, About, Doctors, Services, Contact) plus a Calendly embed for booking. Target launch is Feb 15, 2027. I will provide all doctor photos and clinic text by Feb 1. No online payments needed in Phase 1." as const;
@@ -86,123 +92,150 @@ export function ClarificationLoop({
   return (
     <>
       <ToastBanner message={toastMessage} />
-      <section
-        id="clarification-loop"
-        ref={sectionRef}
-        className="editorial-card p-5 space-y-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <MessageSquarePlus
-              className="h-4 w-4 text-confirmed-text"
-              aria-hidden="true"
-            />
-            <h3 className="text-sm font-semibold text-ink-primary">
-              Paste Client Reply
-            </h3>
+      <section id="clarification-loop" ref={sectionRef}>
+        <SpotlightCard
+          as="div"
+          accent="emerald"
+          elevated
+          className="space-y-4 p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-confirmed-border bg-confirmed-bg/85 text-confirmed-text shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
+                <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div>
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-confirmed-text">
+                  Evidence Loop · Turn {turns.length + 1}
+                </p>
+                <h3 className="text-sm font-semibold text-ink-primary">
+                  Paste Client Reply
+                </h3>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <LiquidGlassButton
+                variant="glass"
+                size="sm"
+                disabled={questions.length === 0 || isSubmitting}
+                onClick={handleCopyShareableLink}
+                title="Copies a zero-login, hash-encoded client reply link (no server storage)"
+                iconLeft={
+                  <Link2 className="h-3.5 w-3.5 text-confirmed-text" />
+                }
+              >
+                Share Link
+              </LiquidGlassButton>
+
+              <LiquidGlassButton
+                variant="glass"
+                size="sm"
+                disabled={questions.length === 0 || isSubmitting}
+                onClick={() => setIsMicroCardOpen(true)}
+                iconLeft={
+                  <Smartphone className="h-3.5 w-3.5 text-confirmed-text" />
+                }
+              >
+                Quick-Reply Card
+              </LiquidGlassButton>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={questions.length === 0 || isSubmitting}
-              onClick={handleCopyShareableLink}
-              title="Copies a zero-login, hash-encoded client reply link (no server storage)"
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Link2
-                className="h-3.5 w-3.5 text-confirmed-text"
-                aria-hidden="true"
-              />
-              Share Link
-            </button>
-
-            <button
-              type="button"
-              disabled={questions.length === 0 || isSubmitting}
-              onClick={() => setIsMicroCardOpen(true)}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Smartphone
-                className="h-3.5 w-3.5 text-confirmed-text"
-                aria-hidden="true"
-              />
-              Quick-Reply Card
-            </button>
-          </div>
-        </div>
-
-        {/* 1-Click Demo Button (shown on Turn 1 when Clinic preset is active) */}
-        {showClinicSimulator && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-confirmed-border/70 bg-confirmed-bg/40 px-3.5 py-2">
-            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-950">
-              <Sparkles
-                className="h-3.5 w-3.5 shrink-0 text-confirmed-text"
-                aria-hidden="true"
-              />
-              Test with sample clinic reply
-            </span>
-            <button
-              type="button"
-              onClick={() => onReplyDraftChange(SIMULATED_CLINIC_CLIENT_REPLY)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-confirmed-border bg-surface px-2.5 py-1 text-xs font-semibold text-confirmed-text hover:bg-confirmed-bg"
-            >
-              Simulate Clinic Client Reply
-            </button>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <div>
-            <label
-              htmlFor="clarification-reply-textarea"
-              className="sr-only"
-            >
-              Paste client reply
-            </label>
-            <textarea
-              id="clarification-reply-textarea"
-              ref={textareaRef}
-              rows={3}
-              value={replyDraft}
-              onChange={(event) => onReplyDraftChange(event.target.value)}
-              placeholder="Paste what the client replied (e.g., 1B, 4B, 5C or WhatsApp/email text)..."
-              className="w-full resize-y rounded-xl border border-border-subtle bg-canvas px-4 py-2.5 text-xs leading-relaxed text-ink-primary placeholder:text-ink-muted/80 focus:border-slate-400 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-slate-900/10"
-            />
-          </div>
-
-          {error && (
-            <p
-              role="alert"
-              className="rounded-xl border border-conflict-border bg-conflict-bg px-3.5 py-2.5 text-xs text-conflict-text"
-            >
-              {error}
-            </p>
-          )}
-
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={!canSubmit}
-              className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-obsidian px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-obsidian-hover disabled:cursor-not-allowed disabled:bg-border-strong disabled:text-ink-muted"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2
-                    className="h-3.5 w-3.5 animate-spin"
+          {/* 1-Click Demo Button (shown on Turn 1 when Clinic preset is active) */}
+          <AnimatePresence initial={false}>
+            {showClinicSimulator ? (
+              <motion.div
+                key="clinic-simulator-banner"
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
+                className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-unclear-border/75 bg-gradient-to-r from-unclear-bg/75 via-amber-50/45 to-confirmed-bg/45 px-3.5 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-medium text-ink-primary">
+                  <Sparkles
+                    className="h-3.5 w-3.5 shrink-0 text-unclear-text"
                     aria-hidden="true"
                   />
-                  Updating...
-                </>
-              ) : (
-                <>
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Update Brief
-                </>
-              )}
-            </button>
-          </div>
-        </form>
+                  Try the live multi-turn verification loop with a sample clinic
+                  reply
+                </span>
+                <LiquidGlassButton
+                  variant="amber"
+                  size="xs"
+                  iconLeft={<Sparkles className="h-3 w-3" />}
+                  onClick={() =>
+                    onReplyDraftChange(SIMULATED_CLINIC_CLIENT_REPLY)
+                  }
+                >
+                  Simulate Clinic Reply
+                </LiquidGlassButton>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <div>
+              <label htmlFor="clarification-reply-textarea" className="sr-only">
+                Paste client reply
+              </label>
+              <textarea
+                id="clarification-reply-textarea"
+                ref={textareaRef}
+                rows={3}
+                value={replyDraft}
+                onChange={(event) => onReplyDraftChange(event.target.value)}
+                placeholder="Paste what the client replied (e.g., 1B, 4B, 5C or WhatsApp/email text)..."
+                className="w-full resize-y rounded-xl border border-border-subtle bg-canvas/90 px-4 py-3 text-xs leading-relaxed text-ink-primary shadow-[inset_0_1px_3px_rgba(20,21,23,0.045)] placeholder:text-ink-muted/80 transition-colors focus:border-emerald-600/45 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
+              />
+            </div>
+
+            <AnimatePresence initial={false}>
+              {error ? (
+                <motion.p
+                  key="clarification-error"
+                  role="alert"
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2, ease: EDITORIAL_EASE }}
+                  className="rounded-xl border border-conflict-border bg-conflict-bg/90 px-3.5 py-2.5 text-xs text-conflict-text"
+                >
+                  {error}
+                </motion.p>
+              ) : null}
+            </AnimatePresence>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="font-mono text-[10.5px] text-ink-muted">
+                {canSubmit ? (
+                  <span className="inline-flex items-center gap-1.5 text-confirmed-text">
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    {hasShorthandCode
+                      ? "Shorthand codes detected · Ready to re-verify"
+                      : "Client evidence ready for 4-gate verification"}
+                  </span>
+                ) : (
+                  <span>
+                    Paste a client message or shorthand (e.g. 1B, 2A)
+                  </span>
+                )}
+              </div>
+
+              <LiquidGlassButton
+                type="submit"
+                variant="obsidian"
+                size="md"
+                loading={isSubmitting}
+                disabled={!canSubmit}
+                iconLeft={<RefreshCw className="h-3.5 w-3.5" />}
+              >
+                {isSubmitting ? "Re-Verifying..." : "Re-Verify & Update Brief"}
+              </LiquidGlassButton>
+            </div>
+          </form>
+        </SpotlightCard>
       </section>
 
       <ClientMicroCardModal

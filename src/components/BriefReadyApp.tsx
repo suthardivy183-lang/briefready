@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { SamplePreset } from "@/data/samples";
 import { useBriefPersistence } from "@/hooks/useBriefPersistence";
 import {
@@ -17,6 +18,7 @@ import {
 import type { EditableScalarBriefKey } from "@/components/DraftBriefTab";
 import { IntakeView } from "@/components/IntakeView";
 import { WorkspaceView } from "@/components/WorkspaceView";
+import { EDITORIAL_EASE } from "@/components/ui";
 
 function subscribeOnlineStatus(callback: () => void): () => void {
   if (typeof window === "undefined") {
@@ -39,6 +41,7 @@ function getServerOnlineSnapshot(): boolean {
 }
 
 export function BriefReadyApp() {
+  const prefersReducedMotion = useReducedMotion();
   const { session, hasSavedData, updateSession, clearLocalData } =
     useBriefPersistence();
   const isOnline = useSyncExternalStore(
@@ -591,60 +594,84 @@ export function BriefReadyApp() {
         {liveAnnouncement}
       </div>
 
-      {session.analysis ? (
-        <WorkspaceView
-          analysis={session.analysis}
-          previousDecisionDebt={session.previousDecisionDebt}
-          previousItems={session.previousItems}
-          humanEditedIds={humanEditedSet}
-          editedBriefFields={editedBriefSet}
-          manuallyConfirmedFields={manuallyConfirmedSet}
-          pendingFieldConflicts={session.pendingFieldConflicts}
-          isSubmittingFollowUp={isSubmittingFollowUp}
-          isRetryingLiveAi={isRetryingLiveAi}
-          followUpError={followUpError}
-          onReset={handleReset}
-          onClearLocalData={handleClearLocalData}
-          onRetryLiveAi={handleRetryLiveAi}
-          onUpdateItem={handleUpdateItem}
-          onUpdateBriefField={handleUpdateBriefField}
-          onResolveFieldConflict={handleResolveFieldConflict}
-          onUpdateConstraints={handleUpdateConstraints}
-          onUpdateExclusions={handleUpdateExclusions}
-          onToggleChecklistItem={handleToggleChecklistItem}
-          onUpdateChecklistTask={handleUpdateChecklistTask}
-          onDeleteChecklistItem={handleDeleteChecklistItem}
-          onAddChecklistItem={handleAddChecklistItem}
-          onUpdateQuestionText={handleUpdateQuestionText}
-          onSubmitFollowUp={handleSubmitFollowUp}
-        />
-      ) : (
-        <IntakeView
-          message={session.message}
-          maskPii={session.maskPii}
-          isLoading={isLoading}
-          isOffline={isOffline}
-          error={intakeError}
-          canFallbackOffline={canFallbackOffline}
-          hasSavedData={hasSavedData}
-          privacyNotice={privacyNotice}
-          onMessageChange={(val) => {
-            updateSession((prev) => ({ ...prev, message: val }));
-            if (intakeError) {
-              setIntakeError(null);
-              setCanFallbackOffline(false);
-            }
-            if (privacyNotice) setPrivacyNotice(null);
-          }}
-          onMaskPiiChange={(checked) => {
-            updateSession((prev) => ({ ...prev, maskPii: checked }));
-          }}
-          onSelectPreset={handleSelectPreset}
-          onSubmit={handleReviewRequest}
-          onRunOfflineFallback={runLocalOfflineAnalysis}
-          onClearLocalData={handleClearLocalData}
-        />
-      )}
+      <AnimatePresence mode="wait" initial={false}>
+        {session.analysis ? (
+          <motion.div
+            key="workspace"
+            initial={{ opacity: 0, y: prefersReducedMotion ? 0 : 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: prefersReducedMotion ? 0 : -8 }}
+            transition={{
+              duration: prefersReducedMotion ? 0.01 : 0.28,
+              ease: EDITORIAL_EASE,
+            }}
+          >
+            <WorkspaceView
+              analysis={session.analysis}
+              previousDecisionDebt={session.previousDecisionDebt}
+              previousItems={session.previousItems}
+              humanEditedIds={humanEditedSet}
+              editedBriefFields={editedBriefSet}
+              manuallyConfirmedFields={manuallyConfirmedSet}
+              pendingFieldConflicts={session.pendingFieldConflicts}
+              isSubmittingFollowUp={isSubmittingFollowUp}
+              isRetryingLiveAi={isRetryingLiveAi}
+              followUpError={followUpError}
+              onReset={handleReset}
+              onClearLocalData={handleClearLocalData}
+              onRetryLiveAi={handleRetryLiveAi}
+              onUpdateItem={handleUpdateItem}
+              onUpdateBriefField={handleUpdateBriefField}
+              onResolveFieldConflict={handleResolveFieldConflict}
+              onUpdateConstraints={handleUpdateConstraints}
+              onUpdateExclusions={handleUpdateExclusions}
+              onToggleChecklistItem={handleToggleChecklistItem}
+              onUpdateChecklistTask={handleUpdateChecklistTask}
+              onDeleteChecklistItem={handleDeleteChecklistItem}
+              onAddChecklistItem={handleAddChecklistItem}
+              onUpdateQuestionText={handleUpdateQuestionText}
+              onSubmitFollowUp={handleSubmitFollowUp}
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="intake"
+            initial={{ opacity: 0, y: prefersReducedMotion ? 0 : 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: prefersReducedMotion ? 0 : -8 }}
+            transition={{
+              duration: prefersReducedMotion ? 0.01 : 0.28,
+              ease: EDITORIAL_EASE,
+            }}
+          >
+            <IntakeView
+              message={session.message}
+              maskPii={session.maskPii}
+              isLoading={isLoading}
+              isOffline={isOffline}
+              error={intakeError}
+              canFallbackOffline={canFallbackOffline}
+              hasSavedData={hasSavedData}
+              privacyNotice={privacyNotice}
+              onMessageChange={(val) => {
+                updateSession((prev) => ({ ...prev, message: val }));
+                if (intakeError) {
+                  setIntakeError(null);
+                  setCanFallbackOffline(false);
+                }
+                if (privacyNotice) setPrivacyNotice(null);
+              }}
+              onMaskPiiChange={(checked) => {
+                updateSession((prev) => ({ ...prev, maskPii: checked }));
+              }}
+              onSelectPreset={handleSelectPreset}
+              onSubmit={handleReviewRequest}
+              onRunOfflineFallback={runLocalOfflineAnalysis}
+              onClearLocalData={handleClearLocalData}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }
