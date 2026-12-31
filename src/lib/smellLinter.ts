@@ -64,7 +64,7 @@ const SMELL_RULES: readonly SmellRuleDefinition[] = [
     ruleCode: "TIME-01",
     category: "vague_timeframe",
     pattern:
-      /\b(?:as soon as possible|fast turnaround|right away|next month|next week|this month|this week|sometime soon|asap|urgently|urgent|quickly|soon)\b/gi,
+      /\b(?:as soon as possible|fast turnaround|right away|next month|next week|this month|this week|sometime soon|asap|urgently|urgent|quickly|soon|jaldi|fatafat)\b/gi,
     reason:
       "Vague timeframe lacks a concrete target date or milestone window for scheduling.",
     priority: 2,
@@ -99,9 +99,9 @@ const SMELL_RULES: readonly SmellRuleDefinition[] = [
     ruleCode: "INCOSE-R7",
     category: "subjective_adjective",
     pattern:
-      /\b(?:user-friendly|professional|reasonable|affordable|intuitive|scalable|minimal|premium|modern|simple|clean|sleek|cheap|fast|nice|secure)\b/gi,
+      /\bapprox\.(?!\w)|\b(?:around\s+\d+(?:\.\d+)?k|tight budget|user-friendly|professional|reasonable|affordable|approximately|approx|roughly|intuitive|scalable|minimal|premium|modern|simple|clean|sleek|cheap|fast|nice|secure)\b/gi,
     reason:
-      "Subjective adjective has no objective acceptance criterion without concrete examples or metrics.",
+      "Subjective or approximate wording has no objective acceptance criterion without concrete numbers, currency, or examples.",
     priority: 6,
   },
   {

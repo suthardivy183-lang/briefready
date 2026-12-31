@@ -29,6 +29,7 @@ import {
   sanitizeDraftBrief,
   verifyExtractionAgainstSource,
 } from "@/lib/citationVerifier";
+import { applySameTurnContradictionGuard } from "@/lib/contradictionGuard";
 import { calculateDecisionDebt } from "@/lib/decisionDebt";
 import { runDeterministicFallback } from "@/lib/deterministicFallback";
 import { detectInjectionSignals } from "@/lib/injectionGuard";
@@ -316,6 +317,47 @@ export function mergeMissedGate1Smells(
   return merged;
 }
 
+const SINGLETON_CONFIRMED_CATEGORIES: ReadonlySet<ItemCategory> = new Set([
+  "scope",
+  "timeline",
+  "budget",
+  "responsibility",
+  "acceptance",
+]);
+
+/**
+ * Prevents duplicate confirmed items across turns for singleton dimensions
+ * (e.g., Turn 1 "five-page website" superseded by Turn 2 "eight pages"),
+ * keeping only the latest turn's confirmed value active.
+ */
+export function deduplicateConfirmedSingletons(
+  items: readonly EvidenceItem[],
+): EvidenceItem[] {
+  const maxTurnByCategory = new Map<ItemCategory, number>();
+  for (const item of items) {
+    if (
+      item.status === "confirmed" &&
+      SINGLETON_CONFIRMED_CATEGORIES.has(item.category)
+    ) {
+      const prev = maxTurnByCategory.get(item.category) ?? -1;
+      if (item.turnNumber > prev) {
+        maxTurnByCategory.set(item.category, item.turnNumber);
+      }
+    }
+  }
+
+  return items.filter((item) => {
+    if (
+      item.status === "confirmed" &&
+      SINGLETON_CONFIRMED_CATEGORIES.has(item.category)
+    ) {
+      const maxTurn = maxTurnByCategory.get(item.category) ?? item.turnNumber;
+      return item.turnNumber >= maxTurn;
+    }
+    return true;
+  });
+}
+
 /**
  * Ensures checklist items marked "confirmed" correspond to verified confirmed
  * evidence quotes and never retain Pass B / Gate 3 downgraded claims.
@@ -481,8 +523,14 @@ export async function executeAnalyzePipeline(
       { failClosedOnMissingVerdict: true },
     );
 
-    // Step 7: Lock brief fields, reconcile checklist, compute debt, state diff & audit metrics
-    const finalItems = passBApplied.items;
+    // Step 7: Deduplicate superseded singleton confirmations + run shared same-turn contradiction guard
+    const dedupedItems = deduplicateConfirmedSingletons(passBApplied.items);
+    const guarded = applySameTurnContradictionGuard(
+      turns,
+      dedupedItems,
+      passA.questions.slice(0, 5),
+    );
+    const finalItems = guarded.items;
     const draftBrief = sanitizeDraftBrief(passA.draftBrief, finalItems);
     const checklist = reconcileChecklist(passBApplied.checklist, finalItems);
     const decisionDebt = calculateDecisionDebt(finalItems);
@@ -505,7 +553,7 @@ export async function executeAnalyzePipeline(
       items: finalItems,
       draftBrief,
       checklist,
-      questions: passA.questions.slice(0, 5),
+      questions: guarded.questions.slice(0, 5),
       decisionDebt,
       auditMetrics: {
         totalConfirmed: finalItems.filter((item) => item.status === "confirmed")

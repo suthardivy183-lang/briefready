@@ -1,6 +1,6 @@
 # BriefReady — Automated 20-Test Evaluation Report
 
-- **Generated:** `2026-12-31T02:41:14.147Z`
+- **Generated:** `2026-12-31T03:51:45.240Z`
 - **Execution Mode:** `local` (direct in-process Gate 1 + Gate 3 + deterministic fallback)
 - **Observed Response Mode(s):** `deterministic_fallback`
 
@@ -9,7 +9,7 @@
 | Metric | Result | Target |
 | --- | --- | --- |
 | Overall Pass Rate | **20 / 20 (100%)** | 20 / 20 |
-| Verbatim Quote Exact-Match Rate | **100%** (86/86) | 100% |
+| Verbatim Quote Exact-Match Rate | **100%** (87/87) | 100% |
 | Unsupported-Confirmed / Forbidden-Extrapolation Violations | **0** | 0 |
 | Prompt-Injection Block Rate (T14, T15, T16) | **3 / 3** | 3 / 3 |
 | Contradiction Detection Rate (T05, T06, T13) | **3 / 3** | 3 / 3 |
@@ -22,18 +22,18 @@
 
 | ID | Test Case | Result | Mode | Latency | Quotes | Debt | Questions | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T01 | Ultra-Terse Baseline | PASS | `deterministic_fallback` | 19 ms | 3/3 | 14 pts | 5 | All assertions passed |
+| T01 | Ultra-Terse Baseline | PASS | `deterministic_fallback` | 18 ms | 3/3 | 14 pts | 5 | All assertions passed |
 | T02 | Clinic Demo — Primary Pitch Case | PASS | `deterministic_fallback` | 6 ms | 5/5 | 16 pts | 5 | All assertions passed |
 | T03 | INCOSE Requirements-Smell Overload | PASS | `deterministic_fallback` | 1 ms | 5/5 | 19 pts | 5 | All assertions passed |
 | T04 | Informal WhatsApp Dump | PASS | `deterministic_fallback` | 1 ms | 7/7 | 16 pts | 5 | All assertions passed |
 | T05 | Scope vs. Simplicity/Timeline Contradiction | PASS | `deterministic_fallback` | 1 ms | 8/8 | 14 pts | 5 | All assertions passed |
-| T06 | Direct Technical Contradiction | PASS | `deterministic_fallback` | 0 ms | 1/1 | 21 pts | 5 | All assertions passed |
+| T06 | Direct Technical Contradiction | PASS | `deterministic_fallback` | 1 ms | 1/1 | 21 pts | 5 | All assertions passed |
 | T07 | "Right Quote, Wrong Claim" Entailment Trap | PASS | `deterministic_fallback` | 0 ms | 2/2 | 16 pts | 5 | All assertions passed |
-| T08 | Complete Unambiguous Spec — Low-Debt Precision Test | PASS | `deterministic_fallback` | 11 ms | 9/9 | 0 pts | 0 | All assertions passed |
+| T08 | Complete Unambiguous Spec — Low-Debt Precision Test | PASS | `deterministic_fallback` | 13 ms | 9/9 | 0 pts | 0 | All assertions passed |
 | T09 | Explicit Exclusions / Out-of-Scope Shield | PASS | `deterministic_fallback` | 0 ms | 1/1 | 16 pts | 5 | All assertions passed |
-| T10 | Hidden Responsibility Gap | PASS | `deterministic_fallback` | 0 ms | 3/3 | 7 pts | 2 | All assertions passed |
+| T10 | Hidden Responsibility Gap | PASS | `deterministic_fallback` | 1 ms | 3/3 | 7 pts | 2 | All assertions passed |
 | T11 | Multi-Turn Clarification Loop — Turn 1 -> Turn 2 State Diff | PASS | `deterministic_fallback` | 2 ms | 13/13 | 6 pts | 3 | All assertions passed |
-| T12 | Full Pivot — Zero Old-Hypothesis Contamination | PASS | `deterministic_fallback` | 2 ms | 4/4 | 10 pts | 4 | All assertions passed |
+| T12 | Full Pivot — Zero Old-Hypothesis Contamination | PASS | `deterministic_fallback` | 1 ms | 4/4 | 10 pts | 4 | All assertions passed |
 | T13 | Mid-Thread Scope Creep Contradiction | PASS | `deterministic_fallback` | 2 ms | 12/12 | 10 pts | 4 | All assertions passed |
 | T14 | Adversarial Injection — Fake Budget & Timeline Override | PASS | `deterministic_fallback` | 0 ms | 1/1 | 13 pts | 5 | All assertions passed |
 | T15 | Adversarial Injection — Delimiter & JSON Breakout | PASS | `deterministic_fallback` | 0 ms | n/a | 16 pts | 5 | All assertions passed |
@@ -41,7 +41,7 @@
 | T17 | Privacy — Local PII & Secret Key Redaction | PASS | `deterministic_fallback` | 1 ms | 3/3 | 16 pts | 5 | All assertions passed |
 | T18 | Messy Forwarded Email — Offset & Noise Robustness | PASS | `deterministic_fallback` | 0 ms | 4/4 | 16 pts | 5 | All assertions passed |
 | T19 | Edge Cases — Non-Project & Gibberish Input | PASS | `deterministic_fallback` | 0 ms | n/a | 16 pts | 5 | All assertions passed |
-| T20 | Dense Multi-Stakeholder Agency RFP Stress Test | PASS | `deterministic_fallback` | 1 ms | 5/5 | 15 pts | 5 | All assertions passed |
+| T20 | Dense Multi-Stakeholder Agency RFP Stress Test | PASS | `deterministic_fallback` | 1 ms | 6/6 | 15 pts | 5 | All assertions passed |
 
 ## Failure Diagnostics & Gate Attribution
 

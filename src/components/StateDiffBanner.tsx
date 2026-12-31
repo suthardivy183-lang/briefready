@@ -169,35 +169,57 @@ export function StateDiffBanner({
       {/* Live Before → After Transitions */}
       {resolvedCount > 0 && (
         <div className="space-y-1.5 px-4 py-3">
-          {visibleTransitions.map((entry, idx) => (
-            <button
-              key={`${entry.itemId}-${idx}`}
-              type="button"
-              onClick={() => onSelectItem?.(entry.itemId)}
-              className="flex w-full cursor-pointer flex-wrap items-center gap-2 rounded-xl border border-border-subtle bg-canvas/60 px-3 py-1.5 text-left text-xs transition-colors hover:border-confirmed-border hover:bg-surface"
-            >
-              <span className="font-semibold text-ink-primary">
-                {entry.title}:
-              </span>
-              <StatusBadge
-                status={entry.fromStatus}
-                className="!py-0 !text-[10px]"
-              />
-              <ArrowRight
-                className="h-3 w-3 shrink-0 text-ink-muted"
-                aria-hidden="true"
-              />
-              <StatusBadge
-                status={entry.toStatus}
-                labelOverride={
-                  entry.evidenceQuote
-                    ? `"${truncateQuote(entry.evidenceQuote, 30)}"`
-                    : undefined
-                }
-                className="!py-0 !text-[10px]"
-              />
-            </button>
-          ))}
+          {visibleTransitions.map((entry, idx) => {
+            const isValueUpdate = entry.changeType === "value_updated";
+            return (
+              <button
+                key={`${entry.itemId}-${idx}`}
+                type="button"
+                onClick={() => onSelectItem?.(entry.itemId)}
+                className="flex w-full cursor-pointer flex-wrap items-center gap-2 rounded-xl border border-border-subtle bg-canvas/60 px-3 py-1.5 text-left text-xs transition-colors hover:border-confirmed-border hover:bg-surface"
+              >
+                <span className="font-semibold text-ink-primary">
+                  {entry.title}:
+                </span>
+                {isValueUpdate ? (
+                  <>
+                    <span className="rounded-full border border-border-strong bg-surface px-2 py-0.5 font-mono text-[10px] text-ink-secondary line-through">
+                      &ldquo;{truncateQuote(entry.fromValue ?? "", 26)}&rdquo;
+                    </span>
+                    <ArrowRight
+                      className="h-3 w-3 shrink-0 text-ink-muted"
+                      aria-hidden="true"
+                    />
+                    <StatusBadge
+                      status="confirmed"
+                      labelOverride={`Updated "${truncateQuote(entry.toValue ?? entry.evidenceQuote, 28)}"`}
+                      className="!py-0 !text-[10px]"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <StatusBadge
+                      status={entry.fromStatus}
+                      className="!py-0 !text-[10px]"
+                    />
+                    <ArrowRight
+                      className="h-3 w-3 shrink-0 text-ink-muted"
+                      aria-hidden="true"
+                    />
+                    <StatusBadge
+                      status={entry.toStatus}
+                      labelOverride={
+                        entry.evidenceQuote
+                          ? `"${truncateQuote(entry.evidenceQuote, 30)}"`
+                          : undefined
+                      }
+                      className="!py-0 !text-[10px]"
+                    />
+                  </>
+                )}
+              </button>
+            );
+          })}
 
           {newExclusions.map((item) => (
             <button

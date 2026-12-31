@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import type { PendingFieldConflicts } from "@/lib/briefEditSync";
 import { useToast } from "@/hooks/useToast";
 import { inferDefaultDebtTier, OPEN_DEBT_STATUSES } from "@/lib/decisionDebt";
 import {
@@ -50,8 +51,8 @@ const BRIEF_FIELDS: readonly {
 }[] = [
   { key: "projectType", label: "Project Type" },
   { key: "projectGoal", label: "Project Goal", multiline: true },
-  { key: "targetDeadline", label: "Target Launch Date" },
-  { key: "pageOrScopeSize", label: "Pages / Scope" },
+  { key: "targetDeadline", label: "Target Deadline" },
+  { key: "pageOrScopeSize", label: "Deliverable Scope / Size" },
   { key: "contentOwner", label: "Content & Assets" },
   { key: "budgetConstraint", label: "Budget" },
   { key: "definitionOfDone", label: "Definition of Done", multiline: true },
@@ -64,10 +65,15 @@ interface DraftBriefTabProps {
   decisionDebt: DecisionDebt;
   manuallyConfirmedFields: ReadonlySet<string>;
   editedBriefFields: ReadonlySet<string>;
+  pendingFieldConflicts?: PendingFieldConflicts;
   onUpdateBriefField: (
     key: EditableScalarBriefKey,
     value: string,
     wasPreviouslyTbc: boolean,
+  ) => void;
+  onResolveFieldConflict?: (
+    key: EditableScalarBriefKey,
+    action: "apply_client" | "keep_mine",
   ) => void;
   onUpdateConstraints: (constraints: string[]) => void;
   onUpdateExclusions: (exclusions: string[]) => void;
@@ -84,7 +90,9 @@ export function DraftBriefTab({
   decisionDebt,
   manuallyConfirmedFields,
   editedBriefFields,
+  pendingFieldConflicts = {},
   onUpdateBriefField,
+  onResolveFieldConflict,
   onUpdateConstraints,
   onUpdateExclusions,
   onToggleChecklistItem,
@@ -307,6 +315,8 @@ export function DraftBriefTab({
 
   const renderChecklistRow = (item: ChecklistItem) => {
     const isEditingTask = editingChecklistId === item.id;
+    const isHumanAdded =
+      item.source === "human" || item.id.startsWith("chk-custom-");
     return (
       <li
         key={item.id}
@@ -337,18 +347,26 @@ export function DraftBriefTab({
               className="w-full rounded-lg border border-slate-400 bg-surface px-2.5 py-1 text-xs text-ink-primary focus:outline-none"
             />
           ) : (
-            <button
-              type="button"
-              onClick={() => startChecklistEdit(item)}
-              title="Click to edit"
-              className={`cursor-pointer text-left text-xs font-medium hover:underline ${
-                item.done
-                  ? "text-ink-muted line-through"
-                  : "text-ink-primary"
-              }`}
-            >
-              {item.task}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => startChecklistEdit(item)}
+                title="Click to edit"
+                className={`cursor-pointer text-left text-xs font-medium hover:underline ${
+                  item.done
+                    ? "text-ink-muted line-through"
+                    : "text-ink-primary"
+                }`}
+              >
+                {item.task}
+              </button>
+              {isHumanAdded && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-ink-secondary">
+                  <PenLine className="h-2.5 w-2.5" aria-hidden="true" />
+                  Added by you
+                </span>
+              )}
+            </div>
           )}
         </div>
 
@@ -614,6 +632,40 @@ export function DraftBriefTab({
                       aria-hidden="true"
                     />
                   </button>
+                )}
+
+                {pendingFieldConflicts[field.key] && onResolveFieldConflict && (
+                  <div
+                    role="status"
+                    className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-unclear-border bg-unclear-bg/70 px-3 py-2 text-[11px] text-unclear-text"
+                  >
+                    <span>
+                      New client evidence:{" "}
+                      <strong className="font-mono text-ink-primary">
+                        &ldquo;{pendingFieldConflicts[field.key]}&rdquo;
+                      </strong>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onResolveFieldConflict(field.key, "apply_client")
+                        }
+                        className="cursor-pointer rounded-md bg-obsidian px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-obsidian-hover"
+                      >
+                        Apply
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onResolveFieldConflict(field.key, "keep_mine")
+                        }
+                        className="cursor-pointer rounded-md border border-unclear-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-ink-primary hover:bg-surface-subtle"
+                      >
+                        Keep mine
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             );

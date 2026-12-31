@@ -13,6 +13,7 @@ import {
   sanitizeDraftBrief,
   verifyExtractionAgainstSource,
 } from "@/lib/citationVerifier";
+import { applySameTurnContradictionGuard } from "@/lib/contradictionGuard";
 import { calculateDecisionDebt } from "@/lib/decisionDebt";
 import {
   detectInjectionSignals,
@@ -49,11 +50,24 @@ interface TextMatch {
   endOffset: number;
 }
 
-const DELIVERABLE_PATTERN =
-  /\b(?:\d+(?:\s*(?:[-–—]|to)\s*\d+)?[- ]page\s+)?(?:marketing\s+|clinic\s+|business\s+|company\s+|consulting\s+|e-?commerce\s+|portfolio\s+|saas\s+|web\s+)?(?:landing\s+page|website|web\s+app(?:lication)?|mobile\s+app|portfolio\s+site|site|portal|dashboard|platform|online\s+store|an\s+app)\b(?:\s*\([^)]+\))?(?:\s+for\s+(?:[^.,;!\n]|\.(?=\S))+)?/i;
+const NUMBER_WORD_EXPR =
+  "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)";
 
-const SCOPE_SIZE_PATTERN =
-  /\b(?:single\s+landing\s+page\s*\(1\s+page\)|\d+(?:\s*(?:[-–—]|to)\s*\d+)?\s*[- ]?\s*(?:(?:core|main|static|custom|marketing|landing|key)\s+){0,3}(?:pages?|screens?|views?|modules?|sections?)(?:\s+(?:marketing\s+|landing\s+)?(?:website|site|app|portal|page))?(?:\s*\([^)]+\))?)/i;
+const WEB_APP_DELIVERABLE_PATTERN = new RegExp(
+  `\\b(?:${NUMBER_WORD_EXPR}(?:\\s*(?:[-–—]|to)\\s*${NUMBER_WORD_EXPR})?[- ]page\\s+)?(?:marketing\\s+|clinic\\s+|business\\s+|company\\s+|consulting\\s+|e-?commerce\\s+|portfolio\\s+|saas\\s+|web\\s+)?(?:landing\\s+page|website|web\\s+app(?:lication)?|mobile\\s+app|portfolio\\s+site|site|portal|dashboard|platform|online\\s+store|product\\s+catalog|an\\s+app)\\b(?:\\s*\\([^)]+\\))?(?:\\s+for\\s+(?:[^.,;!\\n]|\\.(?=\\S))+)?`,
+  "i",
+);
+
+const GENERAL_CREATIVE_DELIVERABLE_PATTERN =
+  /\b(?:\d+[- ]second\s+)?(?:promotional\s+video|promo\s+video|explainer\s+video|brand\s+video|video|brand\s+identity|brand\s+guidelines|logo\s+design|logo|pitch\s+deck|slide\s+deck|brochure|flyer|podcast|copywriting|photoshoot)\b(?:\s+for\s+(?:[^.,;!\n]|\.(?=\S))+)?/i;
+
+const SCOPE_SIZE_PATTERN = new RegExp(
+  `\\b(?:single\\s+landing\\s+page\\s*\\(1\\s+page\\)|${NUMBER_WORD_EXPR}(?:\\s*(?:[-–—]|to)\\s*${NUMBER_WORD_EXPR})?\\s*[- ]?\\s*(?:(?:core|main|static|custom|marketing|landing|key)\\s+){0,3}(?:pages?|screens?|views?|modules?|sections?)(?:\\s+(?:marketing\\s+|landing\\s+)?(?:website|site|app|portal|page))?(?:\\s*\\([^)]+\\))?)`,
+  "i",
+);
+
+const NON_WEB_SCOPE_PATTERN =
+  /\b(?:\d+[- ]?(?:second|sec|minute|min)s?\b(?:\s+(?:vertical|horizontal|square|reel|promotional|promo)?\s*(?:video|format|cut|spot))?|(?:vertical|horizontal|landscape|square)\s+format|\d+\s+(?:slides?|videos?|reels?|concepts?|posters?|articles?|deliverables?|assets?))\b/i;
 
 const SCOPE_RESOLUTION_PATTERN =
   /(?:(?<!\b(?:of|from)[\s-])(?<!\bnot\s+in\s+)\bscope\s*:\s*(?:full\s+platform|mvp\s+only|lean\s+landing\s+page|(?:[^.!?\n]|\.(?=\S))+)|\b(?:1-page\s+landing\s+page\s+now,\s+portal\s*&\s*e-?commerce\s+in\s+phase\s+2|full\s+(?:multi-module\s+)?platform(?:\s+with\s+(?:[^.!?\n]|\.(?=\S))+)?|core\s+booking\s*\+\s*landing\s+page\s+mvp\s+only|start\s+with\s+(?:an?\s+)?(?:lean\s+|1-page\s+|single\s+|core\s+)?(?:landing\s+page|mvp)(?:[^.!?\n]|\.(?=\S))*|phase\s+1\s+(?:scope\s*(?:is|:)|is|will\s+be)\s*(?:[^.!?\n]|\.(?=\S))+))/i;
@@ -481,26 +495,36 @@ function formatDeliverableTask(item: EvidenceItem): string {
   return item.title;
 }
 
-function formatClarificationTask(item: EvidenceItem): string {
+function formatClarificationTask(
+  item: EvidenceItem,
+  isWebProject: boolean,
+): string {
   switch (item.category) {
     case "budget":
       return "Confirm budget range with client";
     case "timeline":
-      return "Confirm target launch date with client";
+      return "Confirm target deadline with client";
     case "responsibility":
-      return "Confirm who supplies copy, logos & photos";
+      return isWebProject
+        ? "Confirm who supplies copy, logos & photos"
+        : "Confirm who supplies raw source assets & copy";
     case "acceptance":
-      return "Agree on launch sign-off criteria";
+      return "Agree on final sign-off criteria";
     case "scope":
       return item.status === "conflict"
         ? "Align on Phase 1 scope (simple page vs. full feature set)"
-        : "Confirm exact page count & Phase 1 scope";
+        : isWebProject
+          ? "Confirm exact page count & Phase 1 scope"
+          : "Confirm deliverable scope, duration & output format";
     default:
       return `Clarify ${item.title} with client`;
   }
 }
 
-function buildChecklist(items: readonly EvidenceItem[]): ChecklistItem[] {
+function buildChecklist(
+  items: readonly EvidenceItem[],
+  isWebProject: boolean,
+): ChecklistItem[] {
   const checklist: ChecklistItem[] = [];
   const seenTasks = new Set<string>();
   let seq = 1;
@@ -524,6 +548,7 @@ function buildChecklist(items: readonly EvidenceItem[]): ChecklistItem[] {
         status: "confirmed",
         sourceQuote: item.sourceQuote,
         done: false,
+        source: "extracted",
       });
     } else if (
       item.status === "missing" ||
@@ -531,7 +556,7 @@ function buildChecklist(items: readonly EvidenceItem[]): ChecklistItem[] {
       item.status === "unclear" ||
       item.status === "unverified"
     ) {
-      const task = formatClarificationTask(item);
+      const task = formatClarificationTask(item, isWebProject);
       const key = task.toLowerCase();
       if (seenTasks.has(key)) continue;
       seenTasks.add(key);
@@ -542,6 +567,7 @@ function buildChecklist(items: readonly EvidenceItem[]): ChecklistItem[] {
         status: "tbc",
         sourceQuote: null,
         done: false,
+        source: "extracted",
       });
     }
   }
@@ -549,7 +575,10 @@ function buildChecklist(items: readonly EvidenceItem[]): ChecklistItem[] {
   return checklist;
 }
 
-function buildQuestions(items: readonly EvidenceItem[]): ClientQuestion[] {
+function buildQuestions(
+  items: readonly EvidenceItem[],
+  isWebProject: boolean,
+): ClientQuestion[] {
   const questions: ClientQuestion[] = [];
   const unresolvedByCategory = (category: EvidenceItem["category"]) =>
     items.filter(
@@ -569,21 +598,29 @@ function buildQuestions(items: readonly EvidenceItem[]): ClientQuestion[] {
       tier: "blocker",
       question: hasConflict
         ? "Which Phase 1 scope should we prioritize first: a lean landing page or the full multi-module system?"
-        : "How many pages or core screens should be included in Phase 1?",
+        : isWebProject
+          ? "How many pages or core screens should be included in Phase 1?"
+          : "What deliverable scope, length, or output format should be included in Phase 1?",
       quickOptions: hasConflict
         ? [
             "1-page landing page now, portal & e-commerce in Phase 2",
             "Full multi-module platform with revised timeline & budget",
             "Core booking + landing page MVP only",
           ]
-        : [
-            "Single landing page (1 page)",
-            "3–5 core marketing pages",
-            "6–10 pages with custom flows",
-          ],
+        : isWebProject
+          ? [
+              "Single landing page (1 page)",
+              "3–5 core marketing pages",
+              "6–10 pages with custom flows",
+            ]
+          : [
+              "Single primary deliverable (standard format)",
+              "2–3 deliverable variations / formats",
+              "Full multi-asset package with revisions",
+            ],
       resolvesItemIds: scopeIssues.map((item) => item.id),
       whyItMatters:
-        "Locked scope boundaries prevent hidden engineering effort and scope creep.",
+        "Locked scope boundaries prevent hidden effort and scope creep.",
     });
   }
 
@@ -592,7 +629,9 @@ function buildQuestions(items: readonly EvidenceItem[]): ClientQuestion[] {
     questions.push({
       id: "q-timeline",
       tier: "blocker",
-      question: "What concrete target launch date are you aiming for?",
+      question: isWebProject
+        ? "What concrete target launch date are you aiming for?"
+        : "What concrete target delivery date are you aiming for?",
       quickOptions: [
         "Within 2 weeks (MVP scope)",
         "Within 4–6 weeks",
@@ -611,15 +650,22 @@ function buildQuestions(items: readonly EvidenceItem[]): ClientQuestion[] {
       id: "q-budget",
       tier: "blocker",
       question: "What budget range is approved for Phase 1?",
-      quickOptions: [
-        "Under $2,500 (lean template/MVP)",
-        "$2,500 – $7,500 (custom site)",
-        "$7,500 – $20,000 (custom web app)",
-        "$20,000+ (full custom platform)",
-      ],
+      quickOptions: isWebProject
+        ? [
+            "Under $2,500 (lean template/MVP)",
+            "$2,500 – $7,500 (custom site)",
+            "$7,500 – $20,000 (custom web app)",
+            "$20,000+ (full custom platform)",
+          ]
+        : [
+            "Under $1,000 (lean single deliverable)",
+            "$1,000 – $3,000 (standard package)",
+            "$3,000 – $7,500 (full custom production)",
+            "$7,500+ (retainer / multi-asset scope)",
+          ],
       resolvesItemIds: budgetIssues.map((item) => item.id),
       whyItMatters:
-        "Budget determines architecture choices, off-the-shelf integrations, and phasing.",
+        "Budget determines production approach, tools, and phasing.",
     });
   }
 
@@ -647,7 +693,9 @@ function buildQuestions(items: readonly EvidenceItem[]): ClientQuestion[] {
     questions.push({
       id: "q-content-owner",
       tier: "important",
-      question: "Who will supply final copy, brand assets, and photography—and by when?",
+      question: isWebProject
+        ? "Who will supply final copy, brand assets, and photography—and by when?"
+        : "Who will supply raw source files, brand assets, and copy—and by when?",
       quickOptions: [
         "Client team will supply all copy & assets before kickoff",
         "Client supplies rough notes; agency drafts final copy",
@@ -655,7 +703,7 @@ function buildQuestions(items: readonly EvidenceItem[]): ClientQuestion[] {
       ],
       resolvesItemIds: responsibilityIssues.map((item) => item.id),
       whyItMatters:
-        "Unowned copy and brand assets are the #1 cause of launch delays.",
+        "Unowned source assets are the #1 cause of delivery delays.",
     });
   }
 
@@ -665,11 +713,17 @@ function buildQuestions(items: readonly EvidenceItem[]): ClientQuestion[] {
       id: "q-dod",
       tier: "important",
       question: "What criteria must be met for you to consider Phase 1 complete ('Done')?",
-      quickOptions: [
-        "Live on our domain/hosting + mobile & desktop verified",
-        "Tested on staging + client sign-off before production launch",
-        "Includes analytics, SEO basics, and team handoff training",
-      ],
+      quickOptions: isWebProject
+        ? [
+            "Live on our domain/hosting + mobile & desktop verified",
+            "Tested on staging + client sign-off before production launch",
+            "Includes analytics, SEO basics, and team handoff training",
+          ]
+        : [
+            "Final export delivered in agreed format + client sign-off",
+            "Includes up to 2 rounds of revisions before final handoff",
+            "Source files + ready-to-publish exports handed off",
+          ],
       resolvesItemIds: acceptanceIssues.map((item) => item.id),
       whyItMatters:
         "An explicit Definition of Done prevents disputes at final handoff.",
@@ -683,7 +737,9 @@ function buildQuestions(items: readonly EvidenceItem[]): ClientQuestion[] {
     questions.push({
       id: "q-design",
       tier: "design",
-      question: "Do you have 1–2 reference websites or brand guidelines that define the visual feel you want?",
+      question: isWebProject
+        ? "Do you have 1–2 reference websites or brand guidelines that define the visual feel you want?"
+        : "Do you have 1–2 reference examples or brand guidelines that define the style you want?",
       quickOptions: [
         "Yes — I will share reference URLs and brand colors",
         "Editorial light theme with neutral palette",
@@ -742,11 +798,16 @@ export function runDeterministicFallback(
   const nextId = (slug: string) => `item-${itemSeq++}-${slug}`;
 
   // 1. Primary Deliverable (prefer Turn 1 / earliest mention so follow-up phrases like "custom site" do not overwrite it)
-  const deliverableMatch = findFirstMatch(
+  const webDeliverableMatch = findFirstMatch(
     cleanSegments,
-    DELIVERABLE_PATTERN,
+    WEB_APP_DELIVERABLE_PATTERN,
     false,
   );
+  const nonWebDeliverableMatch = webDeliverableMatch
+    ? null
+    : findFirstMatch(cleanSegments, GENERAL_CREATIVE_DELIVERABLE_PATTERN, false);
+  const deliverableMatch = webDeliverableMatch ?? nonWebDeliverableMatch;
+  const isWebOrAppProject = nonWebDeliverableMatch === null;
   if (deliverableMatch) {
     rawItems.push({
       id: nextId("deliverable"),
@@ -911,12 +972,14 @@ export function runDeterministicFallback(
     }
   }
 
-  // 3. Scope Size & Contradiction Detection (respecting explicit later-turn scope conflict resolutions!)
+  // 3. Scope Size & Contradiction Detection (respecting explicit later-turn scope conflict resolutions & non-web domains!)
   const scopeResolutionMatch = findFirstMatch(
     cleanSegments,
     SCOPE_RESOLUTION_PATTERN,
   );
-  const scopeMatch = findFirstMatch(cleanSegments, SCOPE_SIZE_PATTERN);
+  const scopeMatch = isWebOrAppProject
+    ? findFirstMatch(cleanSegments, SCOPE_SIZE_PATTERN)
+    : findFirstMatch(cleanSegments, NON_WEB_SCOPE_PATTERN);
   const openListSmell = allSmells.find((smell) => smell.category === "open_list");
   const isOnePageClaim =
     scopeResolutionMatch === null &&
@@ -991,7 +1054,9 @@ export function runDeterministicFallback(
   } else if (resolvedScopeMatch) {
     rawItems.push({
       id: nextId("scope"),
-      title: "Page / scope size",
+      title: isWebOrAppProject
+        ? "Deliverable scope / size"
+        : "Deliverable scope / format",
       category: "scope",
       status: "confirmed",
       turnNumber: resolvedScopeMatch.turnNumber,
@@ -1009,18 +1074,22 @@ export function runDeterministicFallback(
   } else {
     rawItems.push({
       id: nextId("scope"),
-      title: "Page / scope size",
+      title: "Deliverable scope / size",
       category: "scope",
       status: "missing",
       turnNumber: turns[turns.length - 1]?.turnNumber ?? 0,
-      summary: "No explicit page count or module boundary was stated.",
+      summary: isWebOrAppProject
+        ? "No explicit page count or module boundary was stated."
+        : "No explicit deliverable quantity, length, or output format boundary was stated.",
       sourceQuote: null,
       startOffset: null,
       endOffset: null,
       verifiedExactMatch: false,
       entailmentVerdict: "not_applicable",
       isImplicit: true,
-      riskReason: "Unbounded page count blocks accurate estimation.",
+      riskReason: isWebOrAppProject
+        ? "Unbounded scope size blocks accurate estimation."
+        : "Unbounded deliverable size or format blocks accurate estimation.",
       debtTier: 1,
       earsCriterion: null,
     });
@@ -1230,9 +1299,16 @@ export function runDeterministicFallback(
 
   // 5. Budget Constraint (strictly from untainted cleanSegments!)
   const budgetMatch = findFirstMatch(cleanSegments, BUDGET_AMOUNT_PATTERN);
-  const cheapSmell = allSmells.find(
-    (smell) => smell.phrase.toLowerCase() === "cheap",
-  );
+  const vagueBudgetSmell = allSmells.find((smell) => {
+    const p = smell.phrase.toLowerCase();
+    return (
+      p === "cheap" ||
+      p === "tight budget" ||
+      p === "reasonable" ||
+      p === "affordable" ||
+      /^around\s+\d/.test(p)
+    );
+  });
 
   if (budgetMatch) {
     rawItems.push({
@@ -1252,22 +1328,21 @@ export function runDeterministicFallback(
       debtTier: null,
       earsCriterion: null,
     });
-  } else if (cheapSmell) {
+  } else if (vagueBudgetSmell) {
     rawItems.push({
       id: nextId("budget"),
       title: "Budget constraint",
       category: "budget",
       status: hasScopeContradiction ? "conflict" : "unclear",
-      turnNumber: smellTurnById.get(cheapSmell.id) ?? 1,
-      summary: 'Client requested a "cheap" build without stating a numeric budget.',
-      sourceQuote: cheapSmell.phrase,
-      startOffset: cheapSmell.startOffset,
-      endOffset: cheapSmell.endOffset,
+      turnNumber: smellTurnById.get(vagueBudgetSmell.id) ?? 1,
+      summary: `Client stated an approximate or subjective budget ("${vagueBudgetSmell.phrase}") without a confirmed fixed currency range.`,
+      sourceQuote: vagueBudgetSmell.phrase,
+      startOffset: vagueBudgetSmell.startOffset,
+      endOffset: vagueBudgetSmell.endOffset,
       verifiedExactMatch: false,
       entailmentVerdict: "partially_supported",
       isImplicit: false,
-      riskReason:
-        '"Cheap" is subjective and cannot bound architecture or estimation without a currency range.',
+      riskReason: `"${vagueBudgetSmell.phrase}" is approximate/subjective and requires an explicit currency and fixed range before quoting.`,
       debtTier: 1,
       earsCriterion: null,
     });
@@ -1419,12 +1494,22 @@ export function runDeterministicFallback(
   }
 
   // 10. Subjective Design / Style Smells vs Confirmed Design Direction
-  const designSmells = allSmells.filter(
-    (smell) =>
+  const designSmells = allSmells.filter((smell) => {
+    const p = smell.phrase.toLowerCase();
+    return (
       smell.category === "subjective_adjective" &&
-      smell.phrase.toLowerCase() !== "cheap" &&
-      smell.phrase.toLowerCase() !== "fast",
-  );
+      p !== "cheap" &&
+      p !== "fast" &&
+      p !== "tight budget" &&
+      p !== "reasonable" &&
+      p !== "affordable" &&
+      p !== "approx" &&
+      p !== "approx." &&
+      p !== "approximately" &&
+      p !== "roughly" &&
+      !/^around\s+\d/.test(p)
+    );
+  });
   const designDirectionMatch = findFirstMatch(
     cleanSegments,
     DESIGN_DIRECTION_PATTERN,
@@ -1509,10 +1594,22 @@ export function runDeterministicFallback(
     injectionDetected,
   );
 
+  // Run shared deterministic same-turn contradiction guard (conflicting deadlines / conflicting budgets)
+  const initialQuestions = buildQuestions(
+    verification.verifiedItems,
+    isWebOrAppProject,
+  );
+  const guarded = applySameTurnContradictionGuard(
+    turns,
+    verification.verifiedItems,
+    initialQuestions,
+  );
+  const finalItems = guarded.items;
+
   // Assemble candidate DraftBrief and lock unbacked fields via Gate 3 sanitizeDraftBrief
   const confirmedFeatureQuotes = matchedFeatureItems
     .filter((item) =>
-      verification.verifiedItems.some(
+      finalItems.some(
         (verified) =>
           verified.id === item.id &&
           verified.status === "confirmed" &&
@@ -1541,30 +1638,31 @@ export function runDeterministicFallback(
     outOfScopeExclusions: exclusionMatches.map((entry) => entry.quote),
   };
 
-  const draftBrief = sanitizeDraftBrief(
-    candidateBrief,
-    verification.verifiedItems,
-  );
+  const draftBrief = sanitizeDraftBrief(candidateBrief, finalItems);
 
   const latestTurnNumber = turns[turns.length - 1]?.turnNumber ?? 1;
-  const decisionDebt = calculateDecisionDebt(verification.verifiedItems);
-  const checklist = buildChecklist(verification.verifiedItems);
-  const questions = buildQuestions(verification.verifiedItems);
+  const decisionDebt = calculateDecisionDebt(finalItems);
+  const checklist = buildChecklist(finalItems, isWebOrAppProject);
+  const questions = guarded.questions;
   const stateTransitions = computeStateTransitions(
     previousItems,
-    verification.verifiedItems,
+    finalItems,
     latestTurnNumber,
   );
 
   const response: BriefAnalysisResponse = {
     turns,
     lintSmells: allSmells,
-    items: verification.verifiedItems,
+    items: finalItems,
     draftBrief,
     checklist,
     questions,
     decisionDebt,
-    auditMetrics: verification.auditMetrics,
+    auditMetrics: {
+      ...verification.auditMetrics,
+      totalConfirmed: finalItems.filter((i) => i.status === "confirmed").length,
+      verifiedQuotes: finalItems.filter((i) => i.verifiedExactMatch).length,
+    },
     stateTransitions,
     mode: "deterministic_fallback",
     fallbackNotice,

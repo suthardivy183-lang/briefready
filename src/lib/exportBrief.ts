@@ -75,8 +75,8 @@ export function generateBriefMarkdown(input: ExportBriefInput): string {
   const fields: Array<[string, string]> = [
     ["Project", normalizeField(draftBrief.projectType)],
     ["Goal", normalizeField(draftBrief.projectGoal)],
-    ["Target Launch Date", normalizeField(draftBrief.targetDeadline)],
-    ["Pages / Scope", normalizeField(draftBrief.pageOrScopeSize)],
+    ["Target Deadline", normalizeField(draftBrief.targetDeadline)],
+    ["Deliverable Scope / Size", normalizeField(draftBrief.pageOrScopeSize)],
     ["Content & Assets", normalizeField(draftBrief.contentOwner)],
     ["Budget", normalizeField(draftBrief.budgetConstraint)],
     ["Definition of Done", normalizeField(draftBrief.definitionOfDone)],
@@ -198,8 +198,8 @@ export function generateBriefPlainText(input: ExportBriefInput): string {
   const fields: Array<[string, string]> = [
     ["Project", normalizeField(draftBrief.projectType)],
     ["Goal", normalizeField(draftBrief.projectGoal)],
-    ["Target Launch Date", normalizeField(draftBrief.targetDeadline)],
-    ["Pages / Scope", normalizeField(draftBrief.pageOrScopeSize)],
+    ["Target Deadline", normalizeField(draftBrief.targetDeadline)],
+    ["Deliverable Scope / Size", normalizeField(draftBrief.pageOrScopeSize)],
     ["Content & Assets", normalizeField(draftBrief.contentOwner)],
     ["Budget", normalizeField(draftBrief.budgetConstraint)],
     ["Definition of Done", normalizeField(draftBrief.definitionOfDone)],

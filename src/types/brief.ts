@@ -141,12 +141,16 @@ export type DraftBrief = z.infer<typeof DraftBriefSchema>;
 export const ChecklistItemStatusSchema = z.enum(["confirmed", "tbc"]);
 export type ChecklistItemStatus = z.infer<typeof ChecklistItemStatusSchema>;
 
+export const ChecklistItemSourceSchema = z.enum(["extracted", "human"]);
+export type ChecklistItemSource = z.infer<typeof ChecklistItemSourceSchema>;
+
 export const ChecklistItemSchema = z.object({
   id: z.string().min(1),
   task: z.string().min(1),
   status: ChecklistItemStatusSchema,
   sourceQuote: z.string().nullable(),
   done: z.boolean(),
+  source: ChecklistItemSourceSchema.optional(),
 });
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
 
@@ -163,6 +167,14 @@ export const ClientQuestionSchema = z.object({
 });
 export type ClientQuestion = z.infer<typeof ClientQuestionSchema>;
 
+export const StateTransitionChangeTypeSchema = z.enum([
+  "status_change",
+  "value_updated",
+]);
+export type StateTransitionChangeType = z.infer<
+  typeof StateTransitionChangeTypeSchema
+>;
+
 export const StateTransitionSchema = z.object({
   itemId: z.string().min(1),
   title: z.string().min(1),
@@ -170,6 +182,9 @@ export const StateTransitionSchema = z.object({
   toStatus: ItemStatusSchema,
   evidenceQuote: z.string(),
   turnNumber: z.number().int().positive(),
+  changeType: StateTransitionChangeTypeSchema.optional(),
+  fromValue: z.string().optional(),
+  toValue: z.string().optional(),
 });
 export type StateTransition = z.infer<typeof StateTransitionSchema>;
 

@@ -255,7 +255,30 @@ export function computeStateTransitions(
         toStatus: curr.status,
         evidenceQuote: curr.sourceQuote ?? "",
         turnNumber: Math.max(1, curr.turnNumber > 0 ? curr.turnNumber : latestTurnNumber),
+        changeType: "status_change",
+        ...(prev.sourceQuote ? { fromValue: prev.sourceQuote } : {}),
+        ...(curr.sourceQuote ? { toValue: curr.sourceQuote } : {}),
       });
+    } else if (
+      prev.status === "confirmed" &&
+      curr.status === "confirmed" &&
+      curr.turnNumber > prev.turnNumber
+    ) {
+      const prevVal = normalizeTitle(prev.sourceQuote ?? prev.summary);
+      const currVal = normalizeTitle(curr.sourceQuote ?? curr.summary);
+      if (prevVal.length > 0 && currVal.length > 0 && prevVal !== currVal) {
+        transitions.push({
+          itemId: curr.id,
+          title: curr.title,
+          fromStatus: "confirmed",
+          toStatus: "confirmed",
+          evidenceQuote: curr.sourceQuote ?? curr.summary,
+          turnNumber: Math.max(1, curr.turnNumber),
+          changeType: "value_updated",
+          fromValue: prev.sourceQuote ?? prev.summary,
+          toValue: curr.sourceQuote ?? curr.summary,
+        });
+      }
     }
   }
 

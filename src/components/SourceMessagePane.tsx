@@ -357,7 +357,7 @@ export function SourceMessagePane({
                 </div>
               </div>
 
-              <div className="whitespace-pre-wrap p-5 font-mono text-[13px] leading-7 text-ink-secondary">
+              <div className="whitespace-pre-wrap px-5 pb-5 pt-7 font-mono text-[13px] leading-7 text-ink-secondary">
                 {segments.map((segment, index) => {
                   if (segment.type === "plain" || !segment.span) {
                     return <span key={`plain-${index}`}>{segment.text}</span>;
@@ -409,7 +409,7 @@ export function SourceMessagePane({
                       {span.isActive && (
                         <span
                           aria-hidden="true"
-                          className="pointer-events-none absolute -top-6 left-0 z-20 whitespace-nowrap rounded-md bg-obsidian px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-white shadow-md"
+                          className="pointer-events-none absolute -top-6 left-1/2 z-20 max-w-[calc(100vw-3rem)] -translate-x-1/2 whitespace-nowrap rounded-md bg-obsidian px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-white shadow-md"
                         >
                           chars {span.startOffset}–{span.endOffset}
                         </span>

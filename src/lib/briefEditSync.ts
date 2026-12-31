@@ -6,6 +6,7 @@ import {
 import {
   TO_BE_CONFIRMED,
   type BriefAnalysisResponse,
+  type ChecklistItem,
   type EvidenceItem,
   type ItemCategory,
 } from "@/types/brief";
@@ -19,6 +20,10 @@ export type EditableScalarBriefKey =
   | "budgetConstraint"
   | "definitionOfDone";
 
+export type PendingFieldConflicts = Partial<
+  Record<EditableScalarBriefKey, string>
+>;
+
 const BRIEF_FIELD_TO_CATEGORY: Readonly<
   Record<EditableScalarBriefKey, ItemCategory>
 > = {
@@ -31,6 +36,24 @@ const BRIEF_FIELD_TO_CATEGORY: Readonly<
   definitionOfDone: "acceptance",
 };
 
+const EDITABLE_SCALAR_KEYS: readonly EditableScalarBriefKey[] = [
+  "projectType",
+  "projectGoal",
+  "targetDeadline",
+  "pageOrScopeSize",
+  "contentOwner",
+  "budgetConstraint",
+  "definitionOfDone",
+];
+
+function isEditableScalarKey(key: string): key is EditableScalarBriefKey {
+  return (EDITABLE_SCALAR_KEYS as readonly string[]).includes(key);
+}
+
+function normalizeText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 function pruneResolvedQuestions(
   analysis: BriefAnalysisResponse,
   nextItems: readonly EvidenceItem[],
@@ -41,7 +64,6 @@ function pruneResolvedQuestions(
     if (question.resolvesItemIds.length === 0) {
       return true;
     }
-    // Keep question only if at least one item it resolves is still unresolved
     return question.resolvesItemIds.some((id) => {
       const status = statusById.get(id);
       return status !== undefined && OPEN_DEBT_STATUSES.has(status);
@@ -99,7 +121,6 @@ export function applyBriefFieldEdit(params: {
   let nextItems: EvidenceItem[] = analysis.items.map((item) => ({ ...item }));
 
   if (!isNowTbc) {
-    // Resolve matching open item(s) in this category as human-confirmed (never faking verbatim quote verification)
     let resolvedAny = false;
     nextItems = nextItems.map((item) => {
       if (
@@ -121,7 +142,6 @@ export function applyBriefFieldEdit(params: {
       return item;
     });
 
-    // If a human-edited item already existed for this category, keep its summary synced
     if (!resolvedAny) {
       nextItems = nextItems.map((item) => {
         if (
@@ -137,7 +157,6 @@ export function applyBriefFieldEdit(params: {
       });
     }
   } else {
-    // Reverted back to "To be confirmed": reopen any human-confirmed item in this category back to missing
     nextItems = nextItems.map((item) => {
       if (
         item.category === targetCategory &&
@@ -206,7 +225,6 @@ export function applyLedgerItemUpdate(params: {
   const nextItems = analysis.items.map((item) => {
     if (item.id !== itemId) return item;
     const nextStatus = updates.status ?? item.status;
-    // Never mark a human-promoted item as verbatim-verified unless it already had a verified quote
     const nextVerified =
       nextStatus === "missing" ? false : item.verifiedExactMatch;
     return {
@@ -237,5 +255,169 @@ export function applyLedgerItemUpdate(params: {
           .length,
       },
     },
+  };
+}
+
+export interface ReconcileTurnUpdateResult {
+  analysis: BriefAnalysisResponse;
+  humanEditedIds: string[];
+  editedBriefFields: string[];
+  manuallyConfirmedFields: string[];
+  pendingFieldConflicts: PendingFieldConflicts;
+}
+
+/**
+ * Non-destructively reconciles fresh Turn 2+ server verification against
+ * existing human edits so manual Draft Brief edits, checked checklist boxes,
+ * and "Added by you" deliverables are NEVER silently wiped out.
+ *
+ * When Turn 2 client evidence supplies a new confirmed value for a field the
+ * freelancer previously edited, the freelancer's edit is kept non-destructively
+ * and the new client value is surfaced in `pendingFieldConflicts` so the user
+ * can choose "Apply client's" or "Keep mine".
+ */
+export function reconcileHumanEditsAfterFollowUp(params: {
+  priorAnalysis: BriefAnalysisResponse;
+  freshAnalysis: BriefAnalysisResponse;
+  humanEditedIds: readonly string[];
+  editedBriefFields: readonly string[];
+  manuallyConfirmedFields: readonly string[];
+  existingPendingConflicts?: PendingFieldConflicts;
+}): ReconcileTurnUpdateResult {
+  const {
+    priorAnalysis,
+    freshAnalysis,
+    editedBriefFields,
+    manuallyConfirmedFields,
+  } = params;
+
+  let workingAnalysis: BriefAnalysisResponse = {
+    ...freshAnalysis,
+    draftBrief: {
+      ...freshAnalysis.draftBrief,
+      confirmedConstraints: [...freshAnalysis.draftBrief.confirmedConstraints],
+      outOfScopeExclusions: [...freshAnalysis.draftBrief.outOfScopeExclusions],
+    },
+    checklist: freshAnalysis.checklist.map((entry) => ({
+      ...entry,
+      source: entry.source ?? "extracted",
+    })),
+  };
+
+  let workingHumanEditedIds: string[] = [];
+  let workingEditedFields = [...editedBriefFields];
+  let workingManuallyConfirmed = [...manuallyConfirmedFields];
+  const pendingFieldConflicts: PendingFieldConflicts = {};
+
+  // 1. Reconcile manually edited Draft Brief scalar fields
+  for (const rawKey of editedBriefFields) {
+    if (!isEditableScalarKey(rawKey)) continue;
+    const userValue = priorAnalysis.draftBrief[rawKey].trim();
+    if (!userValue || userValue === TO_BE_CONFIRMED) continue;
+
+    const freshValue = workingAnalysis.draftBrief[rawKey].trim();
+    const freshHasConcreteClientEvidence =
+      freshValue.length > 0 && freshValue !== TO_BE_CONFIRMED;
+
+    if (!freshHasConcreteClientEvidence) {
+      // Turn 2 didn't touch this field: preserve human edit & re-apply Decision Debt sync
+      const synced = applyBriefFieldEdit({
+        analysis: workingAnalysis,
+        humanEditedIds: workingHumanEditedIds,
+        editedBriefFields: workingEditedFields,
+        manuallyConfirmedFields: workingManuallyConfirmed,
+        key: rawKey,
+        value: userValue,
+        wasPreviouslyTbc: manuallyConfirmedFields.includes(rawKey),
+      });
+      workingAnalysis = synced.analysis;
+      workingHumanEditedIds = synced.humanEditedIds;
+      workingEditedFields = synced.editedBriefFields;
+      workingManuallyConfirmed = synced.manuallyConfirmedFields;
+    } else if (normalizeText(freshValue) === normalizeText(userValue)) {
+      // Client Turn 2 corroborated the exact same value — drop manual-only override badge
+      workingEditedFields = workingEditedFields.filter((f) => f !== rawKey);
+      workingManuallyConfirmed = workingManuallyConfirmed.filter(
+        (f) => f !== rawKey,
+      );
+    } else {
+      // Client Turn 2 introduced a DIFFERENT confirmed value: preserve user's edit non-destructively
+      // and surface an explicit Apply / Keep mine conflict pill
+      workingAnalysis = {
+        ...workingAnalysis,
+        draftBrief: {
+          ...workingAnalysis.draftBrief,
+          [rawKey]: userValue,
+        },
+      };
+      pendingFieldConflicts[rawKey] = freshValue;
+    }
+  }
+
+  // 2. Preserve checked-off `done` states and custom human-added deliverables
+  const doneByTask = new Set<string>();
+  const humanChecklistItems: ChecklistItem[] = [];
+  for (const prevItem of priorAnalysis.checklist) {
+    if (prevItem.done) {
+      doneByTask.add(normalizeText(prevItem.task));
+    }
+    if (prevItem.source === "human" || prevItem.id.startsWith("chk-custom-")) {
+      humanChecklistItems.push({
+        ...prevItem,
+        source: "human",
+        sourceQuote: null,
+      });
+    }
+  }
+
+  const mergedChecklist: ChecklistItem[] = workingAnalysis.checklist.map(
+    (item) => ({
+      ...item,
+      source: item.source ?? "extracted",
+      done: item.done || doneByTask.has(normalizeText(item.task)),
+    }),
+  );
+
+  const existingTaskKeys = new Set(
+    mergedChecklist.map((item) => normalizeText(item.task)),
+  );
+  for (const customItem of humanChecklistItems) {
+    const key = normalizeText(customItem.task);
+    if (!existingTaskKeys.has(key)) {
+      mergedChecklist.push(customItem);
+      existingTaskKeys.add(key);
+    }
+  }
+
+  // 3. Preserve manually added constraints & exclusions not present in fresh extraction
+  const mergedConstraints = Array.from(
+    new Set([
+      ...workingAnalysis.draftBrief.confirmedConstraints,
+      ...priorAnalysis.draftBrief.confirmedConstraints,
+    ]),
+  );
+  const mergedExclusions = Array.from(
+    new Set([
+      ...workingAnalysis.draftBrief.outOfScopeExclusions,
+      ...priorAnalysis.draftBrief.outOfScopeExclusions,
+    ]),
+  );
+
+  workingAnalysis = {
+    ...workingAnalysis,
+    checklist: mergedChecklist,
+    draftBrief: {
+      ...workingAnalysis.draftBrief,
+      confirmedConstraints: mergedConstraints,
+      outOfScopeExclusions: mergedExclusions,
+    },
+  };
+
+  return {
+    analysis: workingAnalysis,
+    humanEditedIds: workingHumanEditedIds,
+    editedBriefFields: workingEditedFields,
+    manuallyConfirmedFields: workingManuallyConfirmed,
+    pendingFieldConflicts,
   };
 }

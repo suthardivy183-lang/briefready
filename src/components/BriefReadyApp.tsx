@@ -6,6 +6,7 @@ import { useBriefPersistence } from "@/hooks/useBriefPersistence";
 import {
   applyBriefFieldEdit,
   applyLedgerItemUpdate,
+  reconcileHumanEditsAfterFollowUp,
 } from "@/lib/briefEditSync";
 import { runDeterministicFallback } from "@/lib/deterministicFallback";
 import { maskSensitiveData } from "@/lib/piiMasker";
@@ -87,6 +88,7 @@ export function BriefReadyApp() {
       humanEditedIds: [],
       editedBriefFields: [],
       manuallyConfirmedFields: [],
+      pendingFieldConflicts: {},
     }));
     setIntakeError(null);
     setCanFallbackOffline(false);
@@ -187,12 +189,26 @@ export function BriefReadyApp() {
         fallbackNotice:
           "Network offline — Turn re-verified locally in your browser with full Gate 1 & Gate 3 verification.",
       });
-      updateSession((prev) => ({
-        ...prev,
-        previousDecisionDebt: priorAnalysis.decisionDebt,
-        previousItems: priorAnalysis.items,
-        analysis: offlineUpdated,
-      }));
+      updateSession((prev) => {
+        if (!prev.analysis) return prev;
+        const reconciled = reconcileHumanEditsAfterFollowUp({
+          priorAnalysis: prev.analysis,
+          freshAnalysis: offlineUpdated,
+          humanEditedIds: prev.humanEditedIds,
+          editedBriefFields: prev.editedBriefFields,
+          manuallyConfirmedFields: prev.manuallyConfirmedFields,
+        });
+        return {
+          ...prev,
+          previousDecisionDebt: priorAnalysis.decisionDebt,
+          previousItems: priorAnalysis.items,
+          analysis: reconciled.analysis,
+          humanEditedIds: reconciled.humanEditedIds,
+          editedBriefFields: reconciled.editedBriefFields,
+          manuallyConfirmedFields: reconciled.manuallyConfirmedFields,
+          pendingFieldConflicts: reconciled.pendingFieldConflicts,
+        };
+      });
       setLiveAnnouncement(
         `Turn ${nextTurnNumber} re-verification complete locally with ${offlineUpdated.stateTransitions.length} state transitions.`,
       );
@@ -221,12 +237,26 @@ export function BriefReadyApp() {
       }
 
       const validated = BriefAnalysisResponseSchema.parse(payload);
-      updateSession((prev) => ({
-        ...prev,
-        previousDecisionDebt: priorAnalysis.decisionDebt,
-        previousItems: priorAnalysis.items,
-        analysis: validated,
-      }));
+      updateSession((prev) => {
+        if (!prev.analysis) return prev;
+        const reconciled = reconcileHumanEditsAfterFollowUp({
+          priorAnalysis: prev.analysis,
+          freshAnalysis: validated,
+          humanEditedIds: prev.humanEditedIds,
+          editedBriefFields: prev.editedBriefFields,
+          manuallyConfirmedFields: prev.manuallyConfirmedFields,
+        });
+        return {
+          ...prev,
+          previousDecisionDebt: priorAnalysis.decisionDebt,
+          previousItems: priorAnalysis.items,
+          analysis: reconciled.analysis,
+          humanEditedIds: reconciled.humanEditedIds,
+          editedBriefFields: reconciled.editedBriefFields,
+          manuallyConfirmedFields: reconciled.manuallyConfirmedFields,
+          pendingFieldConflicts: reconciled.pendingFieldConflicts,
+        };
+      });
       setLiveAnnouncement(
         `Turn ${nextTurnNumber} re-verification complete: ${validated.stateTransitions.length} state transitions updated.`,
       );
@@ -238,12 +268,26 @@ export function BriefReadyApp() {
         fallbackNotice:
           "Connection interrupted — Turn re-verified locally using Offline Deterministic Mode.",
       });
-      updateSession((prev) => ({
-        ...prev,
-        previousDecisionDebt: priorAnalysis.decisionDebt,
-        previousItems: priorAnalysis.items,
-        analysis: offlineUpdated,
-      }));
+      updateSession((prev) => {
+        if (!prev.analysis) return prev;
+        const reconciled = reconcileHumanEditsAfterFollowUp({
+          priorAnalysis: prev.analysis,
+          freshAnalysis: offlineUpdated,
+          humanEditedIds: prev.humanEditedIds,
+          editedBriefFields: prev.editedBriefFields,
+          manuallyConfirmedFields: prev.manuallyConfirmedFields,
+        });
+        return {
+          ...prev,
+          previousDecisionDebt: priorAnalysis.decisionDebt,
+          previousItems: priorAnalysis.items,
+          analysis: reconciled.analysis,
+          humanEditedIds: reconciled.humanEditedIds,
+          editedBriefFields: reconciled.editedBriefFields,
+          manuallyConfirmedFields: reconciled.manuallyConfirmedFields,
+          pendingFieldConflicts: reconciled.pendingFieldConflicts,
+        };
+      });
       setLiveAnnouncement(
         `Connection interrupted. Turn ${nextTurnNumber} re-verified locally.`,
       );
@@ -324,12 +368,51 @@ export function BriefReadyApp() {
         wasPreviouslyTbc,
       });
 
+      const nextConflicts = { ...prev.pendingFieldConflicts };
+      delete nextConflicts[key];
+
       return {
         ...prev,
         humanEditedIds: synced.humanEditedIds,
         editedBriefFields: synced.editedBriefFields,
         manuallyConfirmedFields: synced.manuallyConfirmedFields,
+        pendingFieldConflicts: nextConflicts,
         analysis: synced.analysis,
+      };
+    });
+  };
+
+  const handleResolveFieldConflict = (
+    key: EditableScalarBriefKey,
+    action: "apply_client" | "keep_mine",
+  ) => {
+    updateSession((prev) => {
+      if (!prev.analysis) return prev;
+      const clientValue = prev.pendingFieldConflicts[key];
+      const nextConflicts = { ...prev.pendingFieldConflicts };
+      delete nextConflicts[key];
+
+      if (action === "apply_client" && clientValue) {
+        return {
+          ...prev,
+          pendingFieldConflicts: nextConflicts,
+          editedBriefFields: prev.editedBriefFields.filter((f) => f !== key),
+          manuallyConfirmedFields: prev.manuallyConfirmedFields.filter(
+            (f) => f !== key,
+          ),
+          analysis: {
+            ...prev.analysis,
+            draftBrief: {
+              ...prev.analysis.draftBrief,
+              [key]: clientValue,
+            },
+          },
+        };
+      }
+
+      return {
+        ...prev,
+        pendingFieldConflicts: nextConflicts,
       };
     });
   };
@@ -418,6 +501,7 @@ export function BriefReadyApp() {
         status: "tbc" as const,
         sourceQuote: null,
         done: false,
+        source: "human" as const,
       };
       return {
         ...prev,
@@ -455,6 +539,7 @@ export function BriefReadyApp() {
       humanEditedIds: [],
       editedBriefFields: [],
       manuallyConfirmedFields: [],
+      pendingFieldConflicts: {},
     }));
     setIntakeError(null);
     setCanFallbackOffline(false);
@@ -486,6 +571,7 @@ export function BriefReadyApp() {
           humanEditedIds={humanEditedSet}
           editedBriefFields={editedBriefSet}
           manuallyConfirmedFields={manuallyConfirmedSet}
+          pendingFieldConflicts={session.pendingFieldConflicts}
           isSubmittingFollowUp={isSubmittingFollowUp}
           isRetryingLiveAi={isRetryingLiveAi}
           followUpError={followUpError}
@@ -494,6 +580,7 @@ export function BriefReadyApp() {
           onRetryLiveAi={handleRetryLiveAi}
           onUpdateItem={handleUpdateItem}
           onUpdateBriefField={handleUpdateBriefField}
+          onResolveFieldConflict={handleResolveFieldConflict}
           onUpdateConstraints={handleUpdateConstraints}
           onUpdateExclusions={handleUpdateExclusions}
           onToggleChecklistItem={handleToggleChecklistItem}

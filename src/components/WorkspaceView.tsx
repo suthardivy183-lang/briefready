@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import type { PendingFieldConflicts } from "@/lib/briefEditSync";
 import type {
   BriefAnalysisResponse,
   DecisionDebt,
@@ -43,6 +44,7 @@ interface WorkspaceViewProps {
   humanEditedIds: ReadonlySet<string>;
   editedBriefFields: ReadonlySet<string>;
   manuallyConfirmedFields: ReadonlySet<string>;
+  pendingFieldConflicts: PendingFieldConflicts;
   isSubmittingFollowUp: boolean;
   isRetryingLiveAi: boolean;
   followUpError: string | null;
@@ -54,6 +56,10 @@ interface WorkspaceViewProps {
     key: EditableScalarBriefKey,
     value: string,
     wasPreviouslyTbc: boolean,
+  ) => void;
+  onResolveFieldConflict: (
+    key: EditableScalarBriefKey,
+    action: "apply_client" | "keep_mine",
   ) => void;
   onUpdateConstraints: (constraints: string[]) => void;
   onUpdateExclusions: (exclusions: string[]) => void;
@@ -72,6 +78,7 @@ export function WorkspaceView({
   humanEditedIds,
   editedBriefFields,
   manuallyConfirmedFields,
+  pendingFieldConflicts,
   isSubmittingFollowUp,
   isRetryingLiveAi,
   followUpError,
@@ -80,6 +87,7 @@ export function WorkspaceView({
   onRetryLiveAi,
   onUpdateItem,
   onUpdateBriefField,
+  onResolveFieldConflict,
   onUpdateConstraints,
   onUpdateExclusions,
   onToggleChecklistItem,
@@ -305,7 +313,7 @@ export function WorkspaceView({
                 <div
                   role="dialog"
                   aria-label="Verification & Privacy Details"
-                  className="editorial-sheet animate-editorial-in absolute right-0 top-10 z-50 w-80 p-4"
+                  className="editorial-sheet animate-editorial-in fixed left-4 right-4 top-16 z-50 max-w-[calc(100vw-2rem)] p-4 sm:absolute sm:left-auto sm:right-0 sm:top-10 sm:w-80"
                 >
                   <div className="flex items-center justify-between border-b border-border-subtle pb-2.5">
                     <p className="text-xs font-semibold text-ink-primary">
@@ -595,7 +603,9 @@ export function WorkspaceView({
                   decisionDebt={analysis.decisionDebt}
                   manuallyConfirmedFields={manuallyConfirmedFields}
                   editedBriefFields={editedBriefFields}
+                  pendingFieldConflicts={pendingFieldConflicts}
                   onUpdateBriefField={onUpdateBriefField}
+                  onResolveFieldConflict={onResolveFieldConflict}
                   onUpdateConstraints={onUpdateConstraints}
                   onUpdateExclusions={onUpdateExclusions}
                   onToggleChecklistItem={onToggleChecklistItem}

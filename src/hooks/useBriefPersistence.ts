@@ -10,6 +10,8 @@ import {
   type EvidenceItem,
 } from "@/types/brief";
 
+import type { PendingFieldConflicts } from "@/lib/briefEditSync";
+
 export const BRIEFREADY_STORAGE_KEY = "briefready_session_v1" as const;
 
 export interface BriefSessionState {
@@ -21,6 +23,7 @@ export interface BriefSessionState {
   humanEditedIds: string[];
   editedBriefFields: string[];
   manuallyConfirmedFields: string[];
+  pendingFieldConflicts: PendingFieldConflicts;
 }
 
 export const EMPTY_BRIEF_SESSION: BriefSessionState = {
@@ -32,6 +35,7 @@ export const EMPTY_BRIEF_SESSION: BriefSessionState = {
   humanEditedIds: [],
   editedBriefFields: [],
   manuallyConfirmedFields: [],
+  pendingFieldConflicts: {},
 };
 
 const listeners = new Set<() => void>();
@@ -81,6 +85,12 @@ function parsePersistedSession(raw: string): BriefSessionState {
           (field): field is string => typeof field === "string",
         )
       : [],
+    pendingFieldConflicts:
+      parsed.pendingFieldConflicts &&
+      typeof parsed.pendingFieldConflicts === "object" &&
+      !Array.isArray(parsed.pendingFieldConflicts)
+        ? (parsed.pendingFieldConflicts as PendingFieldConflicts)
+        : {},
   };
 }
 

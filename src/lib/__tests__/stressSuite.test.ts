@@ -1315,7 +1315,7 @@ describe("Wave 4 Stress Suite (+10 Adversarial & Boundary Edge Cases)", () => {
     });
 
     expect(md).toContain(`- **Budget:** \`${TO_BE_CONFIRMED}\``);
-    expect(md).toContain(`- **Target Launch Date:** \`${TO_BE_CONFIRMED}\``);
+    expect(md).toContain(`- **Target Deadline:** \`${TO_BE_CONFIRMED}\``);
     expect(txt).toContain(`- Budget: [ ${TO_BE_CONFIRMED} ]`);
   });
 
