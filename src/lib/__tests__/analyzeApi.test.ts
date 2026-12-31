@@ -9,7 +9,15 @@ import {
   MISSING_API_KEY_NOTICE,
 } from "@/lib/ai/analyzePipeline";
 import { runPassAExtract } from "@/lib/ai/passAExtract";
-import { applyPassBVerdicts, runPassBVerify } from "@/lib/ai/passBVerify";
+import {
+  applyPassBVerdicts,
+  runPassBAudit,
+  runPassBVerify,
+} from "@/lib/ai/passBVerify";
+import {
+  DEFAULT_EXTRACT_MODEL,
+  DEFAULT_VERIFY_MODEL,
+} from "@/lib/ai/geminiClient";
 import { lintRequirementsSmells } from "@/lib/smellLinter";
 import { computeStateTransitions } from "@/lib/stateDiff";
 import {
@@ -367,6 +375,152 @@ describe("Pass B: Semantic Entailment Auditor", () => {
     ]);
     // Unsupported Stripe checklist item is stripped
     expect(applied.checklist.some((c) => c.id === "chk-bad")).toBe(false);
+  });
+
+  it("fails closed when Pass B omits a verdict and flags cross-item contradictions as conflict", async () => {
+    const verifiedItems: EvidenceItem[] = [
+      makeItem({
+        id: "offline-mode",
+        title: "100% offline operation",
+        category: "constraint",
+        status: "confirmed",
+        sourceQuote: "100% offline with zero internet dependency",
+        earsCriterion: "WHEN offline, THE SYSTEM SHALL operate locally.",
+      }),
+      makeItem({
+        id: "live-sync",
+        title: "Live real-time phone sync",
+        category: "feature",
+        status: "confirmed",
+        sourceQuote: "sync live in real time across all 5 warehouse managers' phones",
+        earsCriterion: "WHEN stock updates, THE SYSTEM SHALL sync live.",
+      }),
+      makeItem({
+        id: "omitted-item",
+        title: "Barcode scanning",
+        category: "feature",
+        status: "confirmed",
+        sourceQuote: "barcode scanning",
+        earsCriterion: "WHEN scanned, THE SYSTEM SHALL record SKU.",
+      }),
+    ];
+
+    const generateContent = vi.fn().mockResolvedValueOnce({
+      text: JSON.stringify({
+        verdicts: [
+          {
+            itemId: "offline-mode",
+            entailment: "supported",
+            reason: "Directly quoted.",
+          },
+          {
+            itemId: "live-sync",
+            entailment: "supported",
+            reason: "Directly quoted.",
+          },
+          // Intentionally omit "omitted-item" to test fail-closed behavior
+        ],
+        contradictions: [
+          {
+            itemIds: ["offline-mode", "live-sync"],
+            reason: "Zero-internet offline mode contradicts immediate live sync.",
+          },
+        ],
+      }),
+    });
+
+    const mockClient = {
+      models: { generateContent },
+    } as unknown as Pick<GoogleGenAI, "models">;
+
+    const audit = await runPassBAudit(verifiedItems, {
+      apiKey: "test-key",
+      client: mockClient,
+      retryDelayMs: 0,
+    });
+
+    const checklist: ChecklistItem[] = [
+      {
+        id: "chk-sync",
+        task: "Implement Live real-time phone sync",
+        status: "confirmed",
+        sourceQuote: "sync live in real time across all 5 warehouse managers' phones",
+        done: false,
+      },
+    ];
+
+    const applied = applyPassBVerdicts(verifiedItems, audit, checklist, {
+      failClosedOnMissingVerdict: true,
+    });
+
+    expect(applied.items.find((i) => i.id === "offline-mode")).toMatchObject({
+      status: "conflict",
+      debtTier: 1,
+      earsCriterion: null,
+    });
+    expect(applied.items.find((i) => i.id === "live-sync")).toMatchObject({
+      status: "conflict",
+      debtTier: 1,
+      earsCriterion: null,
+    });
+    // Omitted item MUST fail closed to "unclear" (never stay confirmed)
+    expect(applied.items.find((i) => i.id === "omitted-item")).toMatchObject({
+      status: "unclear",
+      entailmentVerdict: "partially_supported",
+      earsCriterion: null,
+    });
+    // Conflicted checklist item stripped
+    expect(applied.checklist).toHaveLength(0);
+  });
+
+  it("enforces <= 5 question cap in canonical Zod schema and uses valid public Gemini model defaults", () => {
+    expect(DEFAULT_EXTRACT_MODEL).toBe("gemini-2.5-flash");
+    expect(DEFAULT_VERIFY_MODEL).toBe("gemini-2.5-flash-lite");
+
+    const sixQuestions = Array.from({ length: 6 }, (_, idx) => ({
+      id: `q-${idx + 1}`,
+      tier: "blocker" as const,
+      question: `Question ${idx + 1}?`,
+      quickOptions: ["Option A", "Option B"],
+      resolvesItemIds: [],
+      whyItMatters: "Important for scope.",
+    }));
+
+    const parsed = BriefAnalysisResponseSchema.safeParse({
+      turns: [],
+      lintSmells: [],
+      items: [],
+      draftBrief: {
+        projectType: TO_BE_CONFIRMED,
+        projectGoal: TO_BE_CONFIRMED,
+        targetDeadline: TO_BE_CONFIRMED,
+        pageOrScopeSize: TO_BE_CONFIRMED,
+        contentOwner: TO_BE_CONFIRMED,
+        budgetConstraint: TO_BE_CONFIRMED,
+        definitionOfDone: TO_BE_CONFIRMED,
+        confirmedConstraints: [],
+        outOfScopeExclusions: [],
+      },
+      checklist: [],
+      questions: sixQuestions,
+      decisionDebt: {
+        estimationBlockers: 0,
+        implementationBlockers: 0,
+        designDeferrables: 0,
+        totalDebtPoints: 0,
+        readinessStatus: "READY_TO_BUILD",
+      },
+      auditMetrics: {
+        totalConfirmed: 0,
+        verifiedQuotes: 0,
+        downgradedCount: 0,
+        injectionAttemptDetected: false,
+      },
+      stateTransitions: [],
+      mode: "deterministic_fallback",
+    });
+
+    expect(parsed.success).toBe(false);
   });
 });
 

@@ -2,14 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  Link2,
   Loader2,
   MessageSquarePlus,
   RefreshCw,
   Smartphone,
   Sparkles,
 } from "lucide-react";
+import { useToast } from "@/hooks/useToast";
+import { buildShareableReplyUrl } from "@/lib/microCardLink";
 import type { ClientQuestion, EvidenceTurn } from "@/types/brief";
 import { ClientMicroCardModal } from "@/components/ClientMicroCardModal";
+import { ToastBanner } from "@/components/ToastBanner";
 
 export const SIMULATED_CLINIC_CLIENT_REPLY =
   "We need 5 pages (Home, About, Doctors, Services, Contact) plus a Calendly embed for booking. Target launch is Feb 15, 2027. I will provide all doctor photos and clinic text by Feb 1. No online payments needed in Phase 1." as const;
@@ -44,11 +48,23 @@ export function ClarificationLoop({
   onSubmitFollowUp,
 }: ClarificationLoopProps) {
   const [isMicroCardOpen, setIsMicroCardOpen] = useState(false);
+  const { toastMessage, showToast } = useToast();
   const sectionRef = useRef<HTMLElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const showClinicSimulator = turns.length === 1 && isClinicPresetActive(turns);
   const canSubmit = replyDraft.trim().length >= 10 && !isSubmitting;
+
+  const handleCopyShareableLink = async () => {
+    if (questions.length === 0 || typeof window === "undefined") return;
+    try {
+      const shareUrl = buildShareableReplyUrl(window.location.origin, questions);
+      await navigator.clipboard.writeText(shareUrl);
+      showToast("Zero-login client reply link copied!");
+    } catch {
+      showToast("Clipboard unavailable in this browser.");
+    }
+  };
 
   useEffect(() => {
     if (focusSignal === 0) return;
@@ -64,6 +80,7 @@ export function ClarificationLoop({
 
   return (
     <>
+      <ToastBanner message={toastMessage} />
       <section
         id="clarification-loop"
         ref={sectionRef}
@@ -80,18 +97,34 @@ export function ClarificationLoop({
             </h3>
           </div>
 
-          <button
-            type="button"
-            disabled={questions.length === 0 || isSubmitting}
-            onClick={() => setIsMicroCardOpen(true)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Smartphone
-              className="h-3.5 w-3.5 text-confirmed-text"
-              aria-hidden="true"
-            />
-            Quick-Reply Card
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={questions.length === 0 || isSubmitting}
+              onClick={handleCopyShareableLink}
+              title="Copies a zero-login, hash-encoded client reply link (no server storage)"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Link2
+                className="h-3.5 w-3.5 text-confirmed-text"
+                aria-hidden="true"
+              />
+              Share Link
+            </button>
+
+            <button
+              type="button"
+              disabled={questions.length === 0 || isSubmitting}
+              onClick={() => setIsMicroCardOpen(true)}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-surface-subtle hover:text-ink-primary disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Smartphone
+                className="h-3.5 w-3.5 text-confirmed-text"
+                aria-hidden="true"
+              />
+              Quick-Reply Card
+            </button>
+          </div>
         </div>
 
         {/* 1-Click Demo Button (shown on Turn 1 when Clinic preset is active) */}

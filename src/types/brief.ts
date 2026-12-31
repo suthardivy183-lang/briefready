@@ -209,7 +209,7 @@ export const BriefAnalysisResponseSchema = z.object({
   items: z.array(EvidenceItemSchema),
   draftBrief: DraftBriefSchema,
   checklist: z.array(ChecklistItemSchema),
-  questions: z.array(ClientQuestionSchema),
+  questions: z.array(ClientQuestionSchema).max(5),
   decisionDebt: DecisionDebtSchema,
   auditMetrics: AuditMetricsSchema,
   stateTransitions: z.array(StateTransitionSchema),

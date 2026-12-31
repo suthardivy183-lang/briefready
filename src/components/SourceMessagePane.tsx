@@ -334,9 +334,9 @@ export function SourceMessagePane({
           return (
             <article
               key={turn.turnNumber}
-              className="editorial-sheet overflow-hidden"
+              className="editorial-sheet overflow-visible"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-canvas/75 px-5 py-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-t-[1rem] border-b border-border-subtle bg-canvas/75 px-5 py-2.5">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[10px] font-semibold text-ink-muted">
                     {String(turn.turnNumber).padStart(2, "0")}
@@ -406,6 +406,14 @@ export function SourceMessagePane({
                       className={markClass}
                     >
                       {segment.text}
+                      {span.isActive && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-6 left-0 z-20 whitespace-nowrap rounded-md bg-obsidian px-1.5 py-0.5 font-mono text-[10px] font-medium leading-none text-white shadow-md"
+                        >
+                          chars {span.startOffset}–{span.endOffset}
+                        </span>
+                      )}
                     </mark>
                   );
                 })}

@@ -29,9 +29,27 @@ const ibmPlexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : "https://briefready-hazel-sigma.vercel.app",
+  ),
   title: "BriefReady — Assumption Firewall for Project Briefs",
   description:
     "Turn messy client project messages into verified, editable project briefs without inventing missing facts.",
+  openGraph: {
+    title: "BriefReady — Assumption Firewall for Project Briefs",
+    description:
+      "Turn messy client messages into verified project briefs with exact source quotes, Decision Debt scoring, and prioritized client questions.",
+    type: "website",
+    siteName: "BriefReady",
+  },
+  twitter: {
+    card: "summary",
+    title: "BriefReady — Assumption Firewall for Project Briefs",
+    description:
+      "Verify client requirements verbatim without inventing missing facts.",
+  },
 };
 
 export default function RootLayout({

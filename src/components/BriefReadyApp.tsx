@@ -3,11 +3,14 @@
 import { useState, useSyncExternalStore } from "react";
 import type { SamplePreset } from "@/data/samples";
 import { useBriefPersistence } from "@/hooks/useBriefPersistence";
-import { calculateDecisionDebt } from "@/lib/decisionDebt";
+import {
+  applyBriefFieldEdit,
+  applyLedgerItemUpdate,
+} from "@/lib/briefEditSync";
 import { runDeterministicFallback } from "@/lib/deterministicFallback";
+import { maskSensitiveData } from "@/lib/piiMasker";
 import {
   BriefAnalysisResponseSchema,
-  TO_BE_CONFIRMED,
   type EvidenceItem,
 } from "@/types/brief";
 import type { EditableScalarBriefKey } from "@/components/DraftBriefTab";
@@ -65,8 +68,11 @@ export function BriefReadyApp() {
   };
 
   const runLocalOfflineAnalysis = () => {
+    const outgoingMessage = session.maskPii
+      ? maskSensitiveData(session.message).maskedText
+      : session.message;
     const offlineResult = runDeterministicFallback({
-      turns: [{ turnNumber: 1, rawText: session.message }],
+      turns: [{ turnNumber: 1, rawText: outgoingMessage }],
       maskPii: session.maskPii,
       fallbackNotice:
         "Network offline — analyzed locally in your browser with full Gate 1 & Gate 3 verification.",
@@ -74,6 +80,7 @@ export function BriefReadyApp() {
 
     updateSession((prev) => ({
       ...prev,
+      message: outgoingMessage,
       analysis: offlineResult,
       previousDecisionDebt: null,
       previousItems: [],
@@ -99,6 +106,11 @@ export function BriefReadyApp() {
       return;
     }
 
+    // Gate 1B (True Client-Side PII Masking): strip emails, phones & secrets locally BEFORE network transmission
+    const outgoingMessage = session.maskPii
+      ? maskSensitiveData(session.message).maskedText
+      : session.message;
+
     setIsLoading(true);
 
     try {
@@ -106,7 +118,7 @@ export function BriefReadyApp() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          turns: [{ turnNumber: 1, rawText: session.message }],
+          turns: [{ turnNumber: 1, rawText: outgoingMessage }],
           maskPii: session.maskPii,
         }),
       });
@@ -126,6 +138,7 @@ export function BriefReadyApp() {
       const validated = BriefAnalysisResponseSchema.parse(payload);
       updateSession((prev) => ({
         ...prev,
+        message: outgoingMessage,
         analysis: validated,
         previousDecisionDebt: null,
         previousItems: [],
@@ -154,12 +167,14 @@ export function BriefReadyApp() {
     const nextTurnNumber =
       (priorAnalysis.turns[priorAnalysis.turns.length - 1]?.turnNumber ?? 0) +
       1;
+    const sanitizeForNetwork = (text: string) =>
+      session.maskPii ? maskSensitiveData(text).maskedText : text;
     const turnsPayload = [
       ...priorAnalysis.turns.map((turn) => ({
         turnNumber: turn.turnNumber,
-        rawText: turn.rawText,
+        rawText: sanitizeForNetwork(turn.rawText),
       })),
-      { turnNumber: nextTurnNumber, rawText: replyText },
+      { turnNumber: nextTurnNumber, rawText: sanitizeForNetwork(replyText) },
     ];
 
     setFollowUpError(null);
@@ -248,7 +263,9 @@ export function BriefReadyApp() {
         body: JSON.stringify({
           turns: session.analysis.turns.map((turn) => ({
             turnNumber: turn.turnNumber,
-            rawText: turn.rawText,
+            rawText: session.maskPii
+              ? maskSensitiveData(turn.rawText).maskedText
+              : turn.rawText,
           })),
           maskPii: session.maskPii,
           previousItems: session.previousItems,
@@ -275,28 +292,17 @@ export function BriefReadyApp() {
   const handleUpdateItem = (itemId: string, updates: Partial<EvidenceItem>) => {
     updateSession((prev) => {
       if (!prev.analysis) return prev;
-      const nextItems = prev.analysis.items.map((item) =>
-        item.id === itemId ? { ...item, ...updates } : item,
-      );
-      const nextDebt = calculateDecisionDebt(nextItems);
-      const nextEditedIds = prev.humanEditedIds.includes(itemId)
-        ? prev.humanEditedIds
-        : [...prev.humanEditedIds, itemId];
+      const synced = applyLedgerItemUpdate({
+        analysis: prev.analysis,
+        humanEditedIds: prev.humanEditedIds,
+        itemId,
+        updates,
+      });
 
       return {
         ...prev,
-        humanEditedIds: nextEditedIds,
-        analysis: {
-          ...prev.analysis,
-          items: nextItems,
-          decisionDebt: nextDebt,
-          auditMetrics: {
-            ...prev.analysis.auditMetrics,
-            totalConfirmed: nextItems.filter(
-              (item) => item.status === "confirmed",
-            ).length,
-          },
-        },
+        humanEditedIds: synced.humanEditedIds,
+        analysis: synced.analysis,
       };
     });
   };
@@ -308,29 +314,22 @@ export function BriefReadyApp() {
   ) => {
     updateSession((prev) => {
       if (!prev.analysis) return prev;
-      const isNowTbc = value.trim() === TO_BE_CONFIRMED;
-
-      const nextManuallyConfirmed = isNowTbc
-        ? prev.manuallyConfirmedFields.filter((field) => field !== key)
-        : wasPreviouslyTbc
-          ? Array.from(new Set([...prev.manuallyConfirmedFields, key]))
-          : prev.manuallyConfirmedFields;
-
-      const nextEditedFields = isNowTbc
-        ? prev.editedBriefFields.filter((field) => field !== key)
-        : Array.from(new Set([...prev.editedBriefFields, key]));
+      const synced = applyBriefFieldEdit({
+        analysis: prev.analysis,
+        humanEditedIds: prev.humanEditedIds,
+        editedBriefFields: prev.editedBriefFields,
+        manuallyConfirmedFields: prev.manuallyConfirmedFields,
+        key,
+        value,
+        wasPreviouslyTbc,
+      });
 
       return {
         ...prev,
-        editedBriefFields: nextEditedFields,
-        manuallyConfirmedFields: nextManuallyConfirmed,
-        analysis: {
-          ...prev.analysis,
-          draftBrief: {
-            ...prev.analysis.draftBrief,
-            [key]: value,
-          },
-        },
+        humanEditedIds: synced.humanEditedIds,
+        editedBriefFields: synced.editedBriefFields,
+        manuallyConfirmedFields: synced.manuallyConfirmedFields,
+        analysis: synced.analysis,
       };
     });
   };

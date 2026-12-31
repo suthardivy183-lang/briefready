@@ -20,7 +20,8 @@ import {
 } from "@/lib/ai/passAExtract";
 import {
   applyPassBVerdicts,
-  runPassBVerify,
+  runPassBAudit,
+  type PassBAuditResult,
   type PassBOptions,
   type PassBVerdict,
 } from "@/lib/ai/passBVerify";
@@ -384,7 +385,7 @@ export interface PipelineDependencies {
   runPassB?: (
     verifiedItems: readonly EvidenceItem[],
     options: PassBOptions,
-  ) => Promise<PassBVerdict[]>;
+  ) => Promise<PassBVerdict[] | PassBAuditResult>;
   passAOptions?: Partial<PassAOptions>;
   passBOptions?: Partial<PassBOptions>;
 }
@@ -449,7 +450,7 @@ export async function executeAnalyzePipeline(
   }
 
   const executePassA = deps.runPassA ?? runPassAExtract;
-  const executePassB = deps.runPassB ?? runPassBVerify;
+  const executePassB = deps.runPassB ?? runPassBAudit;
 
   try {
     // Step 3: Pass A extraction
@@ -468,15 +469,16 @@ export async function executeAnalyzePipeline(
       injectionDetected,
     );
 
-    // Step 6: Pass B semantic entailment audit on surviving confirmed items ONLY
-    const verdicts = await executePassB(gate3.verifiedItems, {
+    // Step 6: Pass B semantic entailment & cross-item contradiction audit on surviving confirmed items ONLY
+    const passBOutput = await executePassB(gate3.verifiedItems, {
       apiKey,
       ...deps.passBOptions,
     });
     const passBApplied = applyPassBVerdicts(
       gate3.verifiedItems,
-      verdicts,
+      passBOutput,
       passA.checklist,
+      { failClosedOnMissingVerdict: true },
     );
 
     // Step 7: Lock brief fields, reconcile checklist, compute debt, state diff & audit metrics

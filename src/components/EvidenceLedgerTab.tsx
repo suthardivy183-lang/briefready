@@ -592,8 +592,7 @@ export function EvidenceLedgerTab({
                                   <span className="break-words text-ink-primary">
                                     &ldquo;{item.sourceQuote}&rdquo;
                                   </span>
-                                  {showTechnicalDetails &&
-                                    item.startOffset !== null &&
+                                  {item.startOffset !== null &&
                                     item.endOffset !== null && (
                                       <span className="text-[10px] text-ink-muted">
                                         · chars {item.startOffset}–
