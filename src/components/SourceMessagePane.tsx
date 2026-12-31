@@ -292,7 +292,7 @@ export function SourceMessagePane({
   return (
     <aside
       aria-label="Immutable Original Client Request"
-      className="flex flex-col gap-4 lg:sticky lg:top-[4.75rem] lg:max-h-[calc(100vh-5.75rem)] lg:overflow-y-auto lg:pr-1"
+      className="space-y-4 pb-6 lg:col-span-5 lg:sticky lg:top-20 lg:self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:pr-1"
     >
       <div className="flex items-center justify-between gap-2 px-0.5">
         <div className="flex items-center gap-2">
@@ -357,7 +357,7 @@ export function SourceMessagePane({
                 </div>
               </div>
 
-              <div className="whitespace-pre-wrap px-5 pb-5 pt-7 font-mono text-[13px] leading-7 text-ink-secondary">
+              <div className="whitespace-pre-wrap break-words px-5 pb-6 pt-7 font-mono text-[13px] leading-7 text-ink-secondary">
                 {segments.map((segment, index) => {
                   if (segment.type === "plain" || !segment.span) {
                     return <span key={`plain-${index}`}>{segment.text}</span>;

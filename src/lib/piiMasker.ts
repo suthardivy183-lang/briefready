@@ -28,7 +28,9 @@ const PLACEHOLDER_PREFIX: Readonly<Record<RedactionType, string>> = {
 
 const API_KEY_PATTERNS: readonly RegExp[] = [
   /\bBearer\s+[A-Za-z0-9._~+/=-]{7,}[A-Za-z0-9_~+/=-]/g,
-  /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{8,}\b/g,
+  /\b(?:sk|rk)[-_](?:proj[-_]|live[-_]|test[-_])?[A-Za-z0-9_-]{8,}\b/g,
+  /\bpk[-_](?:live|test)[-_][A-Za-z0-9_-]{8,}\b/g,
+  /\bwhsec_[A-Za-z0-9_-]{16,}\b/g,
   /\bAIza[0-9A-Za-z_-]{16,}\b/g,
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g,
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g,

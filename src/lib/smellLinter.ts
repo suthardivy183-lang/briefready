@@ -64,9 +64,9 @@ const SMELL_RULES: readonly SmellRuleDefinition[] = [
     ruleCode: "TIME-01",
     category: "vague_timeframe",
     pattern:
-      /\b(?:as soon as possible|fast turnaround|right away|next month|next week|this month|this week|sometime soon|asap|urgently|urgent|quickly|soon|jaldi|fatafat)\b/gi,
+      /\b(?:as soon as possible|fast turnaround|right away|(?:before|by|around|after)\s+(?:holi|diwali|deepavali|eid|christmas|new\s+year(?:'s)?|thanksgiving|black\s+friday|cyber\s+monday|navratri|pongal|onam|easter)|(?:holi|diwali|deepavali|eid|christmas|navratri)\s+se\s+pehle|next month|next week|this month|this week|sometime soon|q[1-4](?:\s+launch)?|asap|urgently|urgent|quickly|soon|later|jaldi|fatafat)\b/gi,
     reason:
-      "Vague timeframe lacks a concrete target date or milestone window for scheduling.",
+      "Vague or unanchored timeframe (e.g., holiday, quarter, 'ASAP', 'later') lacks a concrete calendar date for scheduling.",
     priority: 2,
   },
   {
@@ -99,7 +99,7 @@ const SMELL_RULES: readonly SmellRuleDefinition[] = [
     ruleCode: "INCOSE-R7",
     category: "subjective_adjective",
     pattern:
-      /\bapprox\.(?!\w)|\b(?:around\s+\d+(?:\.\d+)?k|tight budget|user-friendly|professional|reasonable|affordable|approximately|approx|roughly|intuitive|scalable|minimal|premium|modern|simple|clean|sleek|cheap|fast|nice|secure)\b/gi,
+      /\bapprox\.(?!\w)|\b(?:around\s+\d+(?:\.\d+)?k|tight budget|minimalist luxury|user-friendly|professional|reasonable|affordable|approximately|minimalist|world-class|eye-catching|approx|roughly|intuitive|scalable|high-end|minimal|premium|elegant|luxury|modern|simple|clean|sleek|cheap|fast|nice|secure)\b/gi,
     reason:
       "Subjective or approximate wording has no objective acceptance criterion without concrete numbers, currency, or examples.",
     priority: 6,

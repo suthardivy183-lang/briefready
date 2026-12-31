@@ -75,27 +75,72 @@ const TIER_PILL: Readonly<
 };
 
 function getAnswerPrefix(question: ClientQuestion): string {
-  const lower = question.question.toLowerCase();
-  if (lower.includes("page") || lower.includes("screen") || lower.includes("scope")) {
-    return "Scope";
+  switch (question.id) {
+    case "q-dod":
+      return "Done means";
+    case "q-timeline":
+      return "Target launch";
+    case "q-scope":
+      return "Scope";
+    case "q-budget":
+      return "Budget";
+    case "q-content-owner":
+      return "Content owner";
+    case "q-design":
+      return "Visual style";
+    case "q-booking-workflow":
+      return "Booking workflow";
+    default:
+      break;
   }
-  if (lower.includes("launch") || lower.includes("date") || lower.includes("deadline") || lower.includes("timeline")) {
-    return "Target launch";
+
+  const lower = question.question.toLowerCase();
+  // Check Definition of Done / acceptance BEFORE "launch" so "criteria before launch" prefixes "Done means"
+  if (
+    lower.includes("done") ||
+    lower.includes("complete") ||
+    lower.includes("criteria") ||
+    lower.includes("sign-off") ||
+    lower.includes("signoff") ||
+    lower.includes("acceptance") ||
+    lower.includes("handoff")
+  ) {
+    return "Done means";
+  }
+  if (lower.includes("booking") || lower.includes("appointment")) {
+    return "Booking workflow";
+  }
+  if (
+    lower.includes("copy") ||
+    lower.includes("asset") ||
+    lower.includes("photo") ||
+    lower.includes("supply") ||
+    lower.includes("content owner")
+  ) {
+    return "Content owner";
   }
   if (lower.includes("budget") || lower.includes("price") || lower.includes("cost")) {
     return "Budget";
   }
-  if (lower.includes("copy") || lower.includes("asset") || lower.includes("photo") || lower.includes("supply")) {
-    return "Content owner";
-  }
-  if (lower.includes("done") || lower.includes("complete") || lower.includes("criteria")) {
-    return "Done means";
-  }
-  if (lower.includes("visual") || lower.includes("design") || lower.includes("reference")) {
+  if (
+    lower.includes("visual") ||
+    lower.includes("design") ||
+    lower.includes("reference") ||
+    lower.includes("palette") ||
+    lower.includes("style")
+  ) {
     return "Visual style";
   }
-  if (lower.includes("booking") || lower.includes("appointment")) {
-    return "Booking workflow";
+  if (lower.includes("page") || lower.includes("screen") || lower.includes("scope")) {
+    return "Scope";
+  }
+  if (
+    lower.includes("launch") ||
+    lower.includes("date") ||
+    lower.includes("deadline") ||
+    lower.includes("timeline")
+  ) {
+    return "Target launch";
   }
   return question.question.replace(/\?+$/, "").trim();
 }

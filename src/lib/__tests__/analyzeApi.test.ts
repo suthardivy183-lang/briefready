@@ -474,8 +474,8 @@ describe("Pass B: Semantic Entailment Auditor", () => {
   });
 
   it("enforces <= 5 question cap in canonical Zod schema and uses valid public Gemini model defaults", () => {
-    expect(DEFAULT_EXTRACT_MODEL).toBe("gemini-2.5-flash");
-    expect(DEFAULT_VERIFY_MODEL).toBe("gemini-2.5-flash-lite");
+    expect(DEFAULT_EXTRACT_MODEL).toBe("gemini-3.5-flash-lite");
+    expect(DEFAULT_VERIFY_MODEL).toBe("gemini-3.5-flash-lite");
 
     const sixQuestions = Array.from({ length: 6 }, (_, idx) => ({
       id: `q-${idx + 1}`,

@@ -2108,7 +2108,12 @@ describe("Wave 7 Stress Suite (+10 Natural-Language WhatsApp Replies & Regressio
     BriefAnalysisResponseSchema.parse(r3);
     expect(r3.questions).toHaveLength(0);
     expect(r3.decisionDebt.readinessStatus).toBe("READY_TO_BUILD");
-    expect(r3.auditMetrics.verifiedQuotes).toBe(r3.auditMetrics.totalConfirmed);
+    const confirmedItems = r3.items.filter((i) => i.status === "confirmed");
+    expect(confirmedItems.length).toBeGreaterThan(0);
+    expect(confirmedItems.every((i) => i.verifiedExactMatch)).toBe(true);
+    expect(r3.auditMetrics.verifiedQuotes).toBe(
+      r3.items.filter((i) => i.status !== "missing").length,
+    );
     expect(r3.auditMetrics.downgradedCount).toBe(0);
   });
 });

@@ -85,6 +85,8 @@ export function BriefReadyApp() {
       analysis: offlineResult,
       previousDecisionDebt: null,
       previousItems: [],
+      previousQuestions: [],
+      questionHistory: [],
       humanEditedIds: [],
       editedBriefFields: [],
       manuallyConfirmedFields: [],
@@ -144,9 +146,12 @@ export function BriefReadyApp() {
         analysis: validated,
         previousDecisionDebt: null,
         previousItems: [],
+        previousQuestions: [],
+        questionHistory: [],
         humanEditedIds: [],
         editedBriefFields: [],
         manuallyConfirmedFields: [],
+        pendingFieldConflicts: {},
       }));
       setFollowUpError(null);
       setLiveAnnouncement(
@@ -169,6 +174,13 @@ export function BriefReadyApp() {
     const nextTurnNumber =
       (priorAnalysis.turns[priorAnalysis.turns.length - 1]?.turnNumber ?? 0) +
       1;
+    const askedQuestions = priorAnalysis.questions.slice(0, 5);
+    const nextQuestionHistory = [
+      ...session.questionHistory.filter((h) => h.turnNumber !== nextTurnNumber),
+      ...(askedQuestions.length > 0
+        ? [{ turnNumber: nextTurnNumber, questions: askedQuestions }]
+        : []),
+    ];
     const sanitizeForNetwork = (text: string) =>
       session.maskPii ? maskSensitiveData(text).maskedText : text;
     const turnsPayload = [
@@ -185,6 +197,8 @@ export function BriefReadyApp() {
       const offlineUpdated = runDeterministicFallback({
         turns: turnsPayload,
         previousItems: priorAnalysis.items,
+        previousQuestions: askedQuestions,
+        questionHistory: nextQuestionHistory,
         maskPii: session.maskPii,
         fallbackNotice:
           "Network offline — Turn re-verified locally in your browser with full Gate 1 & Gate 3 verification.",
@@ -202,6 +216,8 @@ export function BriefReadyApp() {
           ...prev,
           previousDecisionDebt: priorAnalysis.decisionDebt,
           previousItems: priorAnalysis.items,
+          previousQuestions: askedQuestions,
+          questionHistory: nextQuestionHistory,
           analysis: reconciled.analysis,
           humanEditedIds: reconciled.humanEditedIds,
           editedBriefFields: reconciled.editedBriefFields,
@@ -225,6 +241,8 @@ export function BriefReadyApp() {
           turns: turnsPayload,
           maskPii: session.maskPii,
           previousItems: priorAnalysis.items,
+          previousQuestions: askedQuestions,
+          questionHistory: nextQuestionHistory,
         }),
       });
 
@@ -250,6 +268,8 @@ export function BriefReadyApp() {
           ...prev,
           previousDecisionDebt: priorAnalysis.decisionDebt,
           previousItems: priorAnalysis.items,
+          previousQuestions: askedQuestions,
+          questionHistory: nextQuestionHistory,
           analysis: reconciled.analysis,
           humanEditedIds: reconciled.humanEditedIds,
           editedBriefFields: reconciled.editedBriefFields,
@@ -264,6 +284,8 @@ export function BriefReadyApp() {
       const offlineUpdated = runDeterministicFallback({
         turns: turnsPayload,
         previousItems: priorAnalysis.items,
+        previousQuestions: askedQuestions,
+        questionHistory: nextQuestionHistory,
         maskPii: session.maskPii,
         fallbackNotice:
           "Connection interrupted — Turn re-verified locally using Offline Deterministic Mode.",
@@ -281,6 +303,8 @@ export function BriefReadyApp() {
           ...prev,
           previousDecisionDebt: priorAnalysis.decisionDebt,
           previousItems: priorAnalysis.items,
+          previousQuestions: askedQuestions,
+          questionHistory: nextQuestionHistory,
           analysis: reconciled.analysis,
           humanEditedIds: reconciled.humanEditedIds,
           editedBriefFields: reconciled.editedBriefFields,
@@ -313,6 +337,8 @@ export function BriefReadyApp() {
           })),
           maskPii: session.maskPii,
           previousItems: session.previousItems,
+          previousQuestions: session.previousQuestions,
+          questionHistory: session.questionHistory,
         }),
       });
       if (!response.ok) return;
@@ -536,6 +562,8 @@ export function BriefReadyApp() {
       analysis: null,
       previousDecisionDebt: null,
       previousItems: [],
+      previousQuestions: [],
+      questionHistory: [],
       humanEditedIds: [],
       editedBriefFields: [],
       manuallyConfirmedFields: [],

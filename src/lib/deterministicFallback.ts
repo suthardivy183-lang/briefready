@@ -11,9 +11,13 @@ import {
 } from "@/types/brief";
 import {
   sanitizeDraftBrief,
+  stripBriefLabelPrefix,
   verifyExtractionAgainstSource,
 } from "@/lib/citationVerifier";
-import { applySameTurnContradictionGuard } from "@/lib/contradictionGuard";
+import {
+  applySameTurnContradictionGuard,
+  isNegatedOrSupersededMention,
+} from "@/lib/contradictionGuard";
 import { calculateDecisionDebt } from "@/lib/decisionDebt";
 import {
   detectInjectionSignals,
@@ -30,9 +34,16 @@ export interface RawTurnInput {
   timestamp?: string;
 }
 
+export interface QuestionHistoryEntry {
+  turnNumber: number;
+  questions: readonly ClientQuestion[];
+}
+
 export interface DeterministicFallbackInput {
   turns: readonly RawTurnInput[];
   previousItems?: readonly EvidenceItem[];
+  previousQuestions?: readonly ClientQuestion[];
+  questionHistory?: readonly QuestionHistoryEntry[];
   maskPii?: boolean;
   fallbackNotice?: string | null;
 }
@@ -54,7 +65,7 @@ const NUMBER_WORD_EXPR =
   "(?:\\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)";
 
 const WEB_APP_DELIVERABLE_PATTERN = new RegExp(
-  `\\b(?:${NUMBER_WORD_EXPR}(?:\\s*(?:[-–—]|to)\\s*${NUMBER_WORD_EXPR})?[- ]page\\s+)?(?:marketing\\s+|clinic\\s+|business\\s+|company\\s+|consulting\\s+|e-?commerce\\s+|portfolio\\s+|saas\\s+|web\\s+)?(?:landing\\s+page|website|web\\s+app(?:lication)?|mobile\\s+app|portfolio\\s+site|site|portal|dashboard|platform|online\\s+store|product\\s+catalog|an\\s+app)\\b(?:\\s*\\([^)]+\\))?(?:\\s+for\\s+(?:[^.,;!\\n]|\\.(?=\\S))+)?`,
+  `\\b(?:${NUMBER_WORD_EXPR}(?:\\s*(?:[-–—]|to)\\s*${NUMBER_WORD_EXPR})?[- ]page\\s+)?(?:marketing\\s+|clinic\\s+|business\\s+|company\\s+|consulting\\s+|e-?commerce\\s+|portfolio\\s+|saas\\s+|web\\s+)?(?:landing\\s+page|website|web\\s+app(?:lication)?|mobile\\s+app|portfolio\\s+site|site|portal|dashboard|platform|online\\s+store|product\\s+catalog|an\\s+app)\\b(?:\\s*\\([^)]+\\))?(?:\\s+for\\s+(?:[^.,;!\\n—–(]|\\.(?=\\S))+)?(?:\\s*\\([^)]+\\))?`,
   "i",
 );
 
@@ -67,7 +78,7 @@ const SCOPE_SIZE_PATTERN = new RegExp(
 );
 
 const NON_WEB_SCOPE_PATTERN =
-  /\b(?:\d+[- ]?(?:second|sec|minute|min)s?\b(?:\s+(?:vertical|horizontal|square|reel|promotional|promo)?\s*(?:video|format|cut|spot))?|(?:vertical|horizontal|landscape|square)\s+format|\d+\s+(?:slides?|videos?|reels?|concepts?|posters?|articles?|deliverables?|assets?))\b/i;
+  /\b(?:\d+[- ]?(?:second|sec|minute|min)s?\b(?:\s+(?:vertical|horizontal|square|reel|promotional|promo)?\s*(?:video|format|cut|spot))?|(?:vertical|horizontal|landscape|square)\s+format|\d+\s+(?:(?:brand|design|visual|creative|final|core|key|marketing)\s+)?(?:slides?|videos?|reels?|concepts?|posters?|articles?|deliverables?|assets?))\b/i;
 
 const SCOPE_RESOLUTION_PATTERN =
   /(?:(?<!\b(?:of|from)[\s-])(?<!\bnot\s+in\s+)\bscope\s*:\s*(?:full\s+platform|mvp\s+only|lean\s+landing\s+page|(?:[^.!?\n]|\.(?=\S))+)|\b(?:1-page\s+landing\s+page\s+now,\s+portal\s*&\s*e-?commerce\s+in\s+phase\s+2|full\s+(?:multi-module\s+)?platform(?:\s+with\s+(?:[^.!?\n]|\.(?=\S))+)?|core\s+booking\s*\+\s*landing\s+page\s+mvp\s+only|start\s+with\s+(?:an?\s+)?(?:lean\s+|1-page\s+|single\s+|core\s+)?(?:landing\s+page|mvp)(?:[^.!?\n]|\.(?=\S))*|phase\s+1\s+(?:scope\s*(?:is|:)|is|will\s+be)\s*(?:[^.!?\n]|\.(?=\S))+))/i;
@@ -78,7 +89,7 @@ const MONTH_EXPR =
 const SINGLE_DATE_EXPR = `(?:\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_EXPR}(?:,?\\s*\\d{4})?\\b|\\b${MONTH_EXPR}\\s+\\d{1,2}(?:st|nd|rd|th)?(?!\\d)(?:,\\s*\\d{4})?\\b|\\b\\d{4}-\\d{2}-\\d{2}\\b|\\b\\d{1,2}\\/\\d{1,2}\\/\\d{4}\\b|\\bQ[1-4]\\s+\\d{4}\\b|\\b(?:in|within)\\s+\\d+(?:\\s*(?:[-–—]|to)\\s*\\d+)?\\s+(?:weeks?|months?|days?)(?:\\s*\\([^)]+\\))?|\\bflexible\\s*(?:\\/\\s*next\\s+quarter|once\\s+scope\\s+is\\s+finalized))`;
 
 const EXPLICIT_DEADLINE_DATE_PATTERN = new RegExp(
-  `\\b(?:target\\s+launch(?:\\s+date)?|launch(?:\\s+date)?|deadline|due|go[- ]live|live\\s+by|aim\\s+for|deliver(?:y|ed)?)\\s*(?:is|by|on|:)?\\s*${SINGLE_DATE_EXPR}`,
+  `\\b(?:target\\s+launch(?:\\s+date)?|launch(?:\\s+date)?|deadline|due|go[- ]live|live\\s+by|aim\\s+for|deliver(?:y|ed)?|lock(?:ing)?(?:\\s+in)?)\\s*(?:is|by|on|:)?\\s*${SINGLE_DATE_EXPR}`,
   "i",
 );
 
@@ -96,19 +107,59 @@ const BUDGET_AMOUNT_PATTERN = new RegExp(
 );
 
 const RESPONSIBILITY_PATTERN =
-  /(?:\b(?:content\s*(?:&|and)?\s*assets?(?:\s+owner)?|content\s+owner|content)\s*:\s*(?:[^.!?\n]|\.(?=\S))+|\b(?:client\s+(?:team\s+)?(?:will\s+)?(?:supply|supplies|provide|provides)|agency\s+(?:will\s+)?(?:drafts?|writes?|handles?)|you(?:\s+guys|['’]ll|\s+will|\s+can)?\s+(?:handle|write|draft|do)\s+(?:all\s+)?(?:the\s+)?(?:copy|content|copywriting|photos|images|assets)|need\s+full\s+copywriting|(?:i['’]ll|we['’]ll)\s+(?:send|share|supply|provide|deliver|prepare|write|handle)|(?:our|my|i|we)\b(?:[^.!?\n?])*?(?:\bwill\s+(?:supply|provide|deliver|send|share|prepare|write|handle)|\b(?:is|are)\s+(?:handling|supplying|providing|writing|delivering|preparing))|\p{Lu}[\p{L}'’-]+\s+will\s+(?:supply|provide|deliver|send|share|prepare|write|handle)|responsible\s+for|in\s+charge\s+of)\b(?:[^.!?\n]|\.(?=\S))*)/iu;
+  /(?:\b(?:content\s*(?:&|and)?\s*assets?(?:\s+owner)?|content\s+owner|content)\s*:\s*(?:(?!\s+[—–]\s+)(?:[^.!?\n]|\.(?=\S)))+|\b(?:client\s+(?:team\s+)?(?:will\s+)?(?:supply|supplies|provide|provides)|agency\s+(?:will\s+)?(?:drafts?|writes?|handles?)|you(?:\s+guys|['’]ll|\s+will|\s+can)?\s+(?:handle|write|draft|do)\s+(?:all\s+)?(?:the\s+)?(?:copy|content|copywriting|photos|images|assets)|need\s+full\s+copywriting|(?:i['’]ll|we['’]ll)\s+(?:send|share|supply|provide|deliver|prepare|write|handle)|(?:our|my|i|we)\b(?:[^.!?\n?])*?(?:\bwill\s+(?:supply|provide|deliver|send|share|prepare|write|handle)|\b(?:is|are)\s+(?:handling|supplying|providing|writing|delivering|preparing))|\p{Lu}[\p{L}'’-]+\s+(?:will\s+(?:supply|provide|deliver|send|share|prepare|write|handle)|(?:supplies|provides|delivers|handles|writes|drafts)\s+(?:all\s+)?(?:the\s+)?(?:copy|content|photos?|images?|logos?|assets?|brand|text))|responsible\s+for|in\s+charge\s+of)\b(?:(?!\s+[—–]\s+)(?:[^.!?\n]|\.(?=\S)))*)/iu;
 
 const ACCEPTANCE_PATTERN =
-  /\b(?:done\s+(?:means|once|when)(?::)?|acceptance\s+criteria(?:\s+are|\s+is|:)|ready\s+when|success\s+means|definition\s+of\s+done(?::)?)\s*(?:[^.!?\n]|\.(?=\S))+|\b(?:tested\s+on\s+staging|live\s+on\s+our\s+domain|client\s+sign-?off|includes\s+analytics,\s+seo\s+basics)(?:[^.!?\n]|\.(?=\S))*/i;
+  /\b(?:done\s+(?:means|once|when)(?::)?|acceptance\s+criteria(?:\s+are|\s+is|:)|ready\s+when|success\s+means|definition\s+of\s+done(?::)?)\s*(?:(?!\s+[—–]\s+)(?:[^.!?\n]|\.(?=\S)))+|\b(?:tested\s+on\s+staging|live\s+on\s+our\s+domain|client\s+sign-?off|includes\s+analytics,\s+seo\s+basics)(?:(?!\s+[—–]\s+)(?:[^.!?\n]|\.(?=\S)))*/i;
 
 const DESIGN_DIRECTION_PATTERN =
-  /\b(?:visual\s+style(?::)?|design\s+direction(?::)?|reference(?:\s+(?:urls?|sites?|websites?|links?))?\s*:|reference\s+(?:urls?|sites?|websites?|links?)|inspiration\s*:|(?:look|styled?)\s+like\s+(?:https?:\/\/\S+|[a-z0-9-]+\.[a-z]{2,})|brand\s+(?:colors?|guidelines?)|(?:clean\s+)?(?:editorial\s+)?light\s+theme|dark\s+theme|propose\s+\d+\s+visual\s+directions|yes\s*[—–-]\s*i\s+will\s+share\s+reference|figma\s+(?:file|designs?))(?:[^.!?\n]|\.(?=\S))*/i;
+  /\b(?:visual\s+style(?::)?|design\s+direction(?::)?|reference(?:\s+(?:urls?|sites?|websites?|links?))?\s*:|reference\s+(?:urls?|sites?|websites?|links?)|inspiration\s*:|(?:look|styled?)\s+like\s+(?:https?:\/\/\S+|[a-z0-9-]+\.[a-z]{2,})|brand\s+(?:colors?|guidelines?)|(?:clean\s+)?(?:editorial\s+)?light\s+theme|dark\s+theme|propose\s+\d+\s+visual\s+directions|yes\s*[—–-]\s*i\s+will\s+share\s+reference|figma\s+(?:file|designs?))(?:(?!\s+[—–]\s+)(?:[^.!?\n]|\.(?=\S)))*/i;
 
 const BOOKING_WORKFLOW_PATTERN =
-  /\b(?:calendly|cal\.com|acuity|simple\s+(?:inquiry|appointment\s+request)\s+form|embed\s+(?:calendly|booking)|custom\s+(?:booking|calendar)(?:\s*\+\s*online\s+payments?)?|booking\s+(?:form|widget|workflow)\s*(?:via|using|:)\s*[^.!?\n]+)/i;
+  /\b(?:calendly|cal\.com|acuity|simple\s+(?:inquiry|appointment(?:\s+request)?|booking|request)\s+form(?:\s*,\s*(?!(?:strictly\s+)?(?:no|not|without|don['’]t|do\s+not|but)\b)[^.!?\n—–;]+)?|embed\s+(?:calendly|booking)|custom\s+(?:booking|calendar)(?:\s*\+\s*online\s+payments?)?|booking\s+(?:form|widget|workflow)\s*(?:via|using|:)\s*[^.!?\n—–;]+)/i;
 
-const EXCLUSION_PATTERN =
-  /(?:[^.!?\n]|\.(?=\S))*\b(?:no\s+[^.,;!\n]+?\s+(?:needed|required|in\s+phase\s+\d+)|no\s+[a-z][a-z\s-]{1,30}(?:,\s*no\s+[a-z][a-z\s-]{1,30})+|(?:don['’]t|do\s+not|won['’]t|will\s+not)\s+(?:need|want|include|build|add)\s+(?:[^.!?\n]|\.(?=\S))+|(?:actually\s+)?(?:scratch|drop|cancel|forget)\s+(?:the\s+)?(?:[^.!?\n]|\.(?=\S))+|skip\s+(?:the\s+)?(?:[^.!?\n]|\.(?=\S))+|leave\s+out\s+(?:[^.!?\n]|\.(?=\S))+|out\s+of\s+scope|not\s+needed(?:\s+in\s+phase\s+\d+)?|exclude(?:d|s)?\s+(?:[^.!?\n]|\.(?=\S))+)\b(?:[^.!?\n]|\.(?=\S))*/i;
+const CLAUSE_SPLIT_PATTERN =
+  /\s*[—–]\s*|\s*;\s*|,\s+but\s+|\s+--\s+|(?<!\b(?:e\.g|i\.e|vs|dr|mr|mrs|ms|rs))\.\s+|[!?\n]+/gi;
+
+const NON_SCOPE_NO_WORDS =
+  "(?:longer|idea|clue|rush|hurry|problem|worries|preference|specific|fixed|strict|set|clear|hard|reason|way|doubt|matter|wonder|time|date|deadline|budget|estimate|price|concrete|explicit)";
+
+const NEGATIVE_EXCLUSION_START_PATTERN = new RegExp(
+  `\\b(?:strictly\\s+no\\s+(?!${NON_SCOPE_NO_WORDS}\\b)[^.!?\\n—–;]+|no\\s+(?!${NON_SCOPE_NO_WORDS}\\b)[^.!?\\n—–;]+|without\\s+(?:any\\s+)?(?!(?:knowing|internet|errors?|delay|issue|issues|problem|problems|fail|extra)\\b)[^.!?\\n—–;]+|(?:we\\s+|i\\s+)?(?:don['’]t|do\\s+not|won['’]t|will\\s+not)\\s+(?:need|want|include|build|add|require)\\s+[^.!?\\n—–;]+|(?:actually\\s+)?(?:scratch|drop|cancel|forget)\\s+(?:the\\s+)?[^.!?\\n—–;]+|skip\\s+(?:the\\s+)?[^.!?\\n—–;]+|leave\\s+out\\s+(?:the\\s+)?[^.!?\\n—–;]+|exclude(?:d|s)?\\s+[^.!?\\n—–;]+|(?:out[\\s-]of[\\s-]scope|not\\s+in\\s+scope)\\s*:\\s*[^.!?\\n—–;]+)`,
+  "i",
+);
+
+const PREDICATE_EXCLUSION_CLAUSE_PATTERN =
+  /\b(?:is|are)\s+(?:out[\s-]of[\s-]scope|not\s+(?:needed|required|in\s+scope|included))\b/i;
+
+const DATE_ONLY_NEGATION_PATTERN = new RegExp(
+  `^(?:actually\\s+)?(?:scratch|drop|cancel|forget|not|no)\\s+(?:the\\s+)?${SINGLE_DATE_EXPR}(?:\\s+(?:date|deadline))?$`,
+  "i",
+);
+
+type ShorthandDimension =
+  | "scope"
+  | "timeline"
+  | "budget"
+  | "booking"
+  | "responsibility"
+  | "acceptance"
+  | "design";
+
+interface ResolvedShorthandAnswer {
+  dimension: ShorthandDimension;
+  code: string;
+  resolvedText: string;
+  turnNumber: number;
+  startOffset: number;
+  endOffset: number;
+}
+
+const SHORTHAND_TOKEN_PATTERN =
+  /(?<![a-zA-Z0-9$₹€£])(?:Q)?([1-5])\s*[-.)]?\s*([A-D])(?![a-zA-Z0-9])/gi;
+
+const NON_SHORTHAND_BEFORE_PATTERN =
+  /\b(?:suite|apt|apartment|unit|floor|room|flat|bldg|building|phase|tier|block|gate|wing|sec|section)\s*$/i;
 
 const OFFLINE_ONLY_PATTERN =
   /\b(?:100%\s+offline|fully\s+offline|offline[- ]only|zero\s+internet(?:\s+dependency)?|no\s+internet(?:\s+connection|\s+dependency)?|completely\s+offline)\b/i;
@@ -445,17 +496,269 @@ function isInsideHedgedClause(
   return HEDGED_CLAUSE_PATTERN.test(clause);
 }
 
+function splitSegmentIntoClauses(
+  segment: CleanSegment,
+): Array<{ text: string; baseOffset: number }> {
+  const clauses: Array<{ text: string; baseOffset: number }> = [];
+  const regex = new RegExp(
+    CLAUSE_SPLIT_PATTERN.source,
+    CLAUSE_SPLIT_PATTERN.flags,
+  );
+  let cursor = 0;
+
+  for (const match of segment.text.matchAll(regex)) {
+    if (match.index === undefined) continue;
+    const chunk = segment.text.slice(cursor, match.index);
+    if (chunk.trim().length > 0) {
+      clauses.push({ text: chunk, baseOffset: segment.baseOffset + cursor });
+    }
+    cursor = match.index + match[0].length;
+  }
+
+  if (cursor < segment.text.length) {
+    const tail = segment.text.slice(cursor);
+    if (tail.trim().length > 0) {
+      clauses.push({ text: tail, baseOffset: segment.baseOffset + cursor });
+    }
+  }
+
+  return clauses;
+}
+
+/**
+ * Splits sentences on clause boundaries (—, –, ;, ", but ", ". ") and extracts
+ * ONLY the negative clause starting at the negative trigger — never swallowing
+ * positive requirements written before a dash or clause separator.
+ */
+function extractClauseScopedExclusions(
+  segments: readonly CleanSegment[],
+): TextMatch[] {
+  const results: TextMatch[] = [];
+
+  for (const segment of segments) {
+    const clauses = splitSegmentIntoClauses(segment);
+
+    for (const clause of clauses) {
+      const leadingTrim = clause.text.length - clause.text.trimStart().length;
+      const cleanedClause = clause.text
+        .trimStart()
+        .replace(/[\s.!?]+$/, "");
+      if (cleanedClause.length === 0) continue;
+      const cleanedStart = clause.baseOffset + leadingTrim;
+
+      const negMatch = NEGATIVE_EXCLUSION_START_PATTERN.exec(cleanedClause);
+      if (negMatch && negMatch.index !== undefined) {
+        const rawMatched = negMatch[0].replace(/[\s.,;!?]+$/, "");
+        const innerLead = rawMatched.length - rawMatched.trimStart().length;
+        const quote = rawMatched.trimStart();
+        if (quote.length === 0 || DATE_ONLY_NEGATION_PATTERN.test(quote)) {
+          continue;
+        }
+        const startOffset = cleanedStart + negMatch.index + innerLead;
+        results.push({
+          turnNumber: segment.turnNumber,
+          quote,
+          startOffset,
+          endOffset: startOffset + quote.length,
+        });
+        continue;
+      }
+
+      if (PREDICATE_EXCLUSION_CLAUSE_PATTERN.test(cleanedClause)) {
+        const quote = cleanedClause.replace(/[\s.,;!?]+$/, "");
+        if (quote.length > 0 && !DATE_ONLY_NEGATION_PATTERN.test(quote)) {
+          results.push({
+            turnNumber: segment.turnNumber,
+            quote,
+            startOffset: cleanedStart,
+            endOffset: cleanedStart + quote.length,
+          });
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+function classifyQuestionDimension(
+  question: ClientQuestion,
+): ShorthandDimension | null {
+  switch (question.id) {
+    case "q-scope":
+      return "scope";
+    case "q-timeline":
+      return "timeline";
+    case "q-budget":
+      return "budget";
+    case "q-booking-workflow":
+      return "booking";
+    case "q-content-owner":
+      return "responsibility";
+    case "q-dod":
+      return "acceptance";
+    case "q-design":
+      return "design";
+    default:
+      break;
+  }
+
+  const lower = question.question.toLowerCase();
+  if (/\b(?:booking|appointment|scheduling)\b/.test(lower)) return "booking";
+  if (/\b(?:pages?|screens?|scope|length|output\s+format)\b/.test(lower)) {
+    return "scope";
+  }
+  if (
+    /\b(?:launch\s+date|delivery\s+date|deadline|timeline|target\s+date)\b/.test(
+      lower,
+    )
+  ) {
+    return "timeline";
+  }
+  if (/\b(?:budget|price|pricing|cost)\b/.test(lower)) return "budget";
+  if (
+    /\b(?:supply|copy|assets?|photography|content\s+owner|raw\s+source)\b/.test(
+      lower,
+    )
+  ) {
+    return "responsibility";
+  }
+  if (/\b(?:done|complete|sign-?off|acceptance|criteria)\b/.test(lower)) {
+    return "acceptance";
+  }
+  if (
+    /\b(?:visual|design|reference\s+website|brand\s+guideline|style)\b/.test(
+      lower,
+    )
+  ) {
+    return "design";
+  }
+  return null;
+}
+
+function buildQuestionsByTurnMap(
+  turns: readonly EvidenceTurn[],
+  previousQuestions: readonly ClientQuestion[],
+  questionHistory: readonly QuestionHistoryEntry[],
+): Map<number, readonly ClientQuestion[]> {
+  const map = new Map<number, readonly ClientQuestion[]>();
+  for (const entry of questionHistory) {
+    if (entry.questions.length > 0) {
+      map.set(entry.turnNumber, entry.questions.slice(0, 5));
+    }
+  }
+  const latestTurn = turns[turns.length - 1];
+  if (latestTurn && previousQuestions.length > 0) {
+    map.set(latestTurn.turnNumber, previousQuestions.slice(0, 5));
+  }
+  return map;
+}
+
+/**
+ * Resolves WhatsApp/email shorthand option codes (e.g., "1B", "4A", "4B", "5C")
+ * against the exact numbered questions & [A]-[D] options asked before that turn.
+ */
+function extractShorthandAnswers(
+  segments: readonly CleanSegment[],
+  turnTextByNumber: ReadonlyMap<number, string>,
+  questionsByTurn: ReadonlyMap<number, readonly ClientQuestion[]>,
+): Map<ShorthandDimension, ResolvedShorthandAnswer> {
+  const resolved = new Map<ShorthandDimension, ResolvedShorthandAnswer>();
+
+  for (const segment of segments) {
+    const askedQuestions = questionsByTurn.get(segment.turnNumber);
+    if (!askedQuestions || askedQuestions.length === 0) continue;
+
+    const fullTurnText = turnTextByNumber.get(segment.turnNumber) ?? "";
+    const regex = new RegExp(
+      SHORTHAND_TOKEN_PATTERN.source,
+      SHORTHAND_TOKEN_PATTERN.flags,
+    );
+
+    for (const match of segment.text.matchAll(regex)) {
+      if (match.index === undefined || !match[1] || !match[2]) continue;
+
+      const qNum = Number.parseInt(match[1], 10);
+      const letter = match[2].toUpperCase();
+      const optIdx = letter.charCodeAt(0) - 65;
+
+      const question = askedQuestions[qNum - 1];
+      const optionText = question?.quickOptions[optIdx]?.trim();
+      if (!question || !optionText) continue;
+
+      const startOffset = segment.baseOffset + match.index;
+      const endOffset = startOffset + match[0].length;
+
+      // Guard against non-shorthand idioms like "Suite 1B", "Phase 1A", or "3D model"
+      const beforeText = fullTurnText.slice(
+        Math.max(0, startOffset - 18),
+        startOffset,
+      );
+      if (NON_SHORTHAND_BEFORE_PATTERN.test(beforeText)) continue;
+
+      if (match[0].toLowerCase() === "3d") {
+        const afterText = fullTurnText.slice(endOffset, endOffset + 18);
+        if (
+          /^\s+(?:model|render|animation|design|graphics|video|logo)\b/i.test(
+            afterText,
+          )
+        ) {
+          continue;
+        }
+      }
+
+      const dimension = classifyQuestionDimension(question);
+      if (!dimension) continue;
+
+      const existing = resolved.get(dimension);
+      if (existing && existing.turnNumber === segment.turnNumber) {
+        if (
+          !existing.resolvedText
+            .toLowerCase()
+            .includes(optionText.toLowerCase()) &&
+          startOffset - existing.endOffset <= 6
+        ) {
+          resolved.set(dimension, {
+            ...existing,
+            code: fullTurnText.slice(existing.startOffset, endOffset),
+            resolvedText: `${existing.resolvedText} + ${optionText}`,
+            endOffset,
+          });
+          continue;
+        }
+      }
+
+      resolved.set(dimension, {
+        dimension,
+        code: match[0],
+        resolvedText: optionText,
+        turnNumber: segment.turnNumber,
+        startOffset,
+        endOffset,
+      });
+    }
+  }
+
+  return resolved;
+}
+
 function normalizeInputTurns(
   input: DeterministicFallbackInput | string,
 ): {
   turns: EvidenceTurn[];
   previousItems: readonly EvidenceItem[];
+  previousQuestions: readonly ClientQuestion[];
+  questionHistory: readonly QuestionHistoryEntry[];
   fallbackNotice: string | null;
 } {
   const rawTurns: readonly RawTurnInput[] =
     typeof input === "string" ? [{ turnNumber: 1, rawText: input }] : input.turns;
   const previousItems =
     typeof input === "string" ? [] : (input.previousItems ?? []);
+  const previousQuestions =
+    typeof input === "string" ? [] : (input.previousQuestions ?? []);
+  const questionHistory =
+    typeof input === "string" ? [] : (input.questionHistory ?? []);
   const shouldMaskPii =
     typeof input === "string" ? true : (input.maskPii ?? true);
   const fallbackNotice =
@@ -477,16 +780,121 @@ function normalizeInputTurns(
       };
     });
 
-  return { turns, previousItems, fallbackNotice };
+  return {
+    turns,
+    previousItems,
+    previousQuestions,
+    questionHistory,
+    fallbackNotice,
+  };
+}
+
+const ONE_PAGE_SCOPE_PATTERN =
+  /\b(?:1\s*[- ]?\s*page|one\s*[- ]?\s*page|single\s*[- ]?\s*page|single\s+landing\s+page)\b/i;
+
+const LEADING_QUICK_REPLY_PREFIX_PATTERN =
+  /^(?:scope|target\s+launch(?:\s+date)?|content\s+owner|content\s*(?:&|and)\s*assets?(?:\s+owner)?|done\s+means|definition\s+of\s+done|visual\s+style|design\s+direction|budget(?:\s+range)?|booking\s+workflow)\s*:\s*/i;
+
+function trimBriefPrefixMatch(match: TextMatch): TextMatch {
+  const prefixMatch = match.quote.match(LEADING_QUICK_REPLY_PREFIX_PATTERN);
+  if (!prefixMatch) {
+    return match;
+  }
+  const trimLen = prefixMatch[0].length;
+  const trimmedQuote = match.quote.slice(trimLen);
+  if (trimmedQuote.length === 0) {
+    return match;
+  }
+  return {
+    turnNumber: match.turnNumber,
+    quote: trimmedQuote,
+    startOffset: match.startOffset + trimLen,
+    endOffset: match.endOffset,
+  };
+}
+
+function buildResolvedDeliverableLabel(
+  rawResolvedScope: string,
+  priorDeliverableQuote: string,
+  isWebProject: boolean,
+): string {
+  const cleanedScope = stripBriefLabelPrefix(rawResolvedScope)
+    .replace(/\s+with\s+revised\s+[^.,;!\n]+$/i, "")
+    .replace(/\s+only$/i, "")
+    .trim();
+  const subjectMatch =
+    priorDeliverableQuote.match(
+      /\bfor\s+(?:our|my|the|a|an)\s+([^.,;!\n]+)/i,
+    ) ?? priorDeliverableQuote.match(/\bfor\s+([^.,;!\n]+)/i);
+  const subject = subjectMatch?.[1]?.trim() ?? null;
+
+  if (/multi[- ]module\s+platform/i.test(cleanedScope)) {
+    if (subject) {
+      return isWebProject
+        ? `Multi-module ${subject} web platform`
+        : `Multi-module ${subject} platform`;
+    }
+    return isWebProject
+      ? "Multi-module web platform"
+      : "Multi-module platform";
+  }
+
+  if (
+    subject &&
+    !cleanedScope.toLowerCase().includes(subject.toLowerCase())
+  ) {
+    return `${cleanedScope} for ${subject}`;
+  }
+
+  return cleanedScope || stripBriefLabelPrefix(rawResolvedScope);
+}
+
+function deduplicateFeatureQuotes(quotes: readonly string[]): string[] {
+  const normalized = quotes
+    .map((quote) => quote.trim())
+    .filter((quote) => quote.length > 0);
+  const dropped = new Set<number>();
+
+  for (let i = 0; i < normalized.length; i += 1) {
+    const current = normalized[i]!.toLowerCase();
+    for (let j = 0; j < normalized.length; j += 1) {
+      if (i === j || dropped.has(j)) continue;
+      const other = normalized[j]!.toLowerCase();
+      if (current === other && i > j) {
+        dropped.add(i);
+        break;
+      }
+      if (current.length < other.length && other.includes(current)) {
+        dropped.add(i);
+        break;
+      }
+    }
+  }
+
+  return normalized.filter((_, index) => !dropped.has(index));
 }
 
 function formatDeliverableTask(item: EvidenceItem): string {
-  if (item.category === "deliverable" && item.sourceQuote) {
-    const clean = item.sourceQuote.trim();
-    return `Build ${clean}`;
+  if (item.category === "deliverable") {
+    const resolvedMatch = item.summary.match(/^Resolved scope:\s*(.+?)\.?$/i);
+    if (resolvedMatch?.[1]) {
+      return `Build ${resolvedMatch[1].trim()}`;
+    }
+    if (item.sourceQuote) {
+      const clean = stripBriefLabelPrefix(item.sourceQuote).trim();
+      return `Build ${clean}`;
+    }
   }
   if (item.category === "acceptance" && item.sourceQuote) {
-    const cleaned = item.sourceQuote.replace(/^done\s+means\s+/i, "").trim();
+    const shorthandSelected = item.summary.match(
+      /^Client selected \[[^\]]+\]: "(.+)"\.?$/,
+    );
+    if (shorthandSelected?.[1]) {
+      return `Verify launch criteria: ${shorthandSelected[1].trim()}`;
+    }
+    const cleaned = stripBriefLabelPrefix(item.sourceQuote)
+      .replace(/^done\s+(?:means|once|when)\s*:?\s*/i, "")
+      .trim();
     return `Verify launch criteria: ${cleaned}`;
   }
   if (item.category === "constraint" && item.sourceQuote) {
@@ -575,7 +983,7 @@ function buildChecklist(
   return checklist;
 }
 
-function buildQuestions(
+export function buildQuestions(
   items: readonly EvidenceItem[],
   isWebProject: boolean,
 ): ClientQuestion[] {
@@ -763,7 +1171,13 @@ function buildQuestions(
 export function runDeterministicFallback(
   input: DeterministicFallbackInput | string,
 ): BriefAnalysisResponse {
-  const { turns, previousItems, fallbackNotice } = normalizeInputTurns(input);
+  const {
+    turns,
+    previousItems,
+    previousQuestions,
+    questionHistory,
+    fallbackNotice,
+  } = normalizeInputTurns(input);
 
   const allSmells: LintSmell[] = [];
   const smellTurnById = new Map<string, number>();
@@ -797,7 +1211,7 @@ export function runDeterministicFallback(
   let itemSeq = 1;
   const nextId = (slug: string) => `item-${itemSeq++}-${slug}`;
 
-  // 1. Primary Deliverable (prefer Turn 1 / earliest mention so follow-up phrases like "custom site" do not overwrite it)
+  // 1. Primary Deliverable detection (prefer Turn 1 / earliest mention; reconciled below if Turn 2+ supersedes a conflicting 1-page scope)
   const webDeliverableMatch = findFirstMatch(
     cleanSegments,
     WEB_APP_DELIVERABLE_PATTERN,
@@ -808,49 +1222,23 @@ export function runDeterministicFallback(
     : findFirstMatch(cleanSegments, GENERAL_CREATIVE_DELIVERABLE_PATTERN, false);
   const deliverableMatch = webDeliverableMatch ?? nonWebDeliverableMatch;
   const isWebOrAppProject = nonWebDeliverableMatch === null;
-  if (deliverableMatch) {
-    rawItems.push({
-      id: nextId("deliverable"),
-      title: "Primary project deliverable",
-      category: "deliverable",
-      status: "confirmed",
-      turnNumber: deliverableMatch.turnNumber,
-      summary: `Client requested: ${deliverableMatch.quote}.`,
-      sourceQuote: deliverableMatch.quote,
-      startOffset: deliverableMatch.startOffset,
-      endOffset: deliverableMatch.endOffset,
-      verifiedExactMatch: false,
-      entailmentVerdict: "supported",
-      isImplicit: false,
-      riskReason: null,
-      debtTier: null,
-      earsCriterion: null,
-    });
-  } else {
-    rawItems.push({
-      id: nextId("deliverable"),
-      title: "Primary project deliverable",
-      category: "deliverable",
-      status: "missing",
-      turnNumber: turns[turns.length - 1]?.turnNumber ?? 0,
-      summary: "No concrete deliverable type was clearly identified.",
-      sourceQuote: null,
-      startOffset: null,
-      endOffset: null,
-      verifiedExactMatch: false,
-      entailmentVerdict: "not_applicable",
-      isImplicit: true,
-      riskReason: "Cannot scope effort without knowing what is being built.",
-      debtTier: 1,
-      earsCriterion: null,
-    });
-  }
 
-  // 2. Features & Heavy-System Detection (respecting later-turn explicit exclusions and hedged clauses!)
-  const exclusionMatches = findAllMatches(cleanSegments, EXCLUSION_PATTERN);
+  // 2. Features & Heavy-System Detection (respecting clause-scoped exclusions, hedged clauses, span overlaps, and shorthand replies!)
+  const exclusionMatches = extractClauseScopedExclusions(cleanSegments);
   const matchedHeavyFeatures: TextMatch[] = [];
   const matchedFeatureItems: EvidenceItem[] = [];
+  const acceptedFeatureMatches: TextMatch[] = [];
   const turnTextByNumber = new Map(turns.map((t) => [t.turnNumber, t.rawText]));
+  const questionsByTurn = buildQuestionsByTurnMap(
+    turns,
+    previousQuestions,
+    questionHistory,
+  );
+  const shorthandByDim = extractShorthandAnswers(
+    cleanSegments,
+    turnTextByNumber,
+    questionsByTurn,
+  );
 
   const featureKeywords = (title: string): string[] =>
     title
@@ -861,6 +1249,18 @@ export function runDeterministicFallback(
   for (const featureDef of FEATURE_PATTERNS) {
     const match = findFirstMatch(cleanSegments, featureDef.pattern);
     if (!match) continue;
+
+    // Prevent overlapping duplicate feature extractions on the same turn
+    // (e.g., "member login portal" also triggering "member login")
+    const overlapsAccepted = acceptedFeatureMatches.some(
+      (existing) =>
+        existing.turnNumber === match.turnNumber &&
+        match.startOffset < existing.endOffset &&
+        match.endOffset > existing.startOffset,
+    );
+    if (overlapsAccepted) {
+      continue;
+    }
 
     // Skip features mentioned inside tentative/hedged clauses (e.g., "maybe online ordering later", "if feasible")
     const turnText = turnTextByNumber.get(match.turnNumber) ?? "";
@@ -891,6 +1291,7 @@ export function runDeterministicFallback(
       continue;
     }
 
+    acceptedFeatureMatches.push(match);
     if (featureDef.heavySystem) {
       matchedHeavyFeatures.push(match);
     }
@@ -924,7 +1325,13 @@ export function runDeterministicFallback(
     cleanSegments,
     BOOKING_WORKFLOW_PATTERN,
   );
-  if (hasAppointmentBooking && !bookingWorkflowMatch) {
+  const shorthandBooking = shorthandByDim.get("booking") ?? null;
+  const useShorthandBooking =
+    shorthandBooking !== null &&
+    (bookingWorkflowMatch === null ||
+      shorthandBooking.turnNumber > bookingWorkflowMatch.turnNumber);
+
+  if (hasAppointmentBooking && !bookingWorkflowMatch && !shorthandBooking) {
     const bookingItem = matchedFeatureItems.find((item) =>
       item.title.toLowerCase().includes("appointment booking"),
     )!;
@@ -947,42 +1354,67 @@ export function runDeterministicFallback(
       debtTier: 2,
       earsCriterion: null,
     });
-  } else if (hasAppointmentBooking && bookingWorkflowMatch) {
+  } else if (
+    (hasAppointmentBooking || shorthandBooking !== null) &&
+    (bookingWorkflowMatch || shorthandBooking)
+  ) {
     const alreadyMatchedWorkflow = matchedFeatureItems.some((item) =>
       item.title.toLowerCase().includes("booking workflow"),
     );
     if (!alreadyMatchedWorkflow) {
-      rawItems.push({
-        id: nextId("booking-workflow"),
-        title: "Appointment booking workflow",
-        category: "feature",
-        status: "confirmed",
-        turnNumber: bookingWorkflowMatch.turnNumber,
-        summary: `Booking workflow confirmed: ${bookingWorkflowMatch.quote}.`,
-        sourceQuote: bookingWorkflowMatch.quote,
-        startOffset: bookingWorkflowMatch.startOffset,
-        endOffset: bookingWorkflowMatch.endOffset,
-        verifiedExactMatch: false,
-        entailmentVerdict: "supported",
-        isImplicit: false,
-        riskReason: null,
-        debtTier: null,
-        earsCriterion: `WHEN a visitor requests an appointment, THE SYSTEM SHALL handle it via ${bookingWorkflowMatch.quote}.`,
-      });
+      if (useShorthandBooking && shorthandBooking) {
+        rawItems.push({
+          id: nextId("booking-workflow"),
+          title: "Appointment booking workflow",
+          category: "feature",
+          status: "confirmed",
+          turnNumber: shorthandBooking.turnNumber,
+          summary: `Client selected [${shorthandBooking.code}]: "${shorthandBooking.resolvedText}".`,
+          sourceQuote: shorthandBooking.code,
+          startOffset: shorthandBooking.startOffset,
+          endOffset: shorthandBooking.endOffset,
+          verifiedExactMatch: false,
+          entailmentVerdict: "supported",
+          isImplicit: false,
+          riskReason: null,
+          debtTier: null,
+          earsCriterion: `WHEN a visitor requests an appointment, THE SYSTEM SHALL handle it via ${shorthandBooking.resolvedText}.`,
+        });
+      } else if (bookingWorkflowMatch) {
+        rawItems.push({
+          id: nextId("booking-workflow"),
+          title: "Appointment booking workflow",
+          category: "feature",
+          status: "confirmed",
+          turnNumber: bookingWorkflowMatch.turnNumber,
+          summary: `Booking workflow confirmed: ${bookingWorkflowMatch.quote}.`,
+          sourceQuote: bookingWorkflowMatch.quote,
+          startOffset: bookingWorkflowMatch.startOffset,
+          endOffset: bookingWorkflowMatch.endOffset,
+          verifiedExactMatch: false,
+          entailmentVerdict: "supported",
+          isImplicit: false,
+          riskReason: null,
+          debtTier: null,
+          earsCriterion: `WHEN a visitor requests an appointment, THE SYSTEM SHALL handle it via ${bookingWorkflowMatch.quote}.`,
+        });
+      }
     }
   }
 
-  // 3. Scope Size & Contradiction Detection (respecting explicit later-turn scope conflict resolutions & non-web domains!)
+  // 3. Scope Size & Contradiction Detection (respecting explicit later-turn scope conflict resolutions, shorthand answers & non-web domains!)
   const scopeResolutionMatch = findFirstMatch(
     cleanSegments,
     SCOPE_RESOLUTION_PATTERN,
   );
+  const shorthandScope = shorthandByDim.get("scope") ?? null;
   const scopeMatch = isWebOrAppProject
     ? findFirstMatch(cleanSegments, SCOPE_SIZE_PATTERN)
     : findFirstMatch(cleanSegments, NON_WEB_SCOPE_PATTERN);
   const openListSmell = allSmells.find((smell) => smell.category === "open_list");
   const isOnePageClaim =
     scopeResolutionMatch === null &&
+    shorthandScope === null &&
     scopeMatch !== null &&
     /\b1\s*[- ]?\s*page\b/i.test(scopeMatch.quote);
 
@@ -995,8 +1427,25 @@ export function runDeterministicFallback(
     BUDGET_AMOUNT_PATTERN,
   );
   const preliminaryDateMatch =
-    findFirstMatch(cleanSegments, EXPLICIT_DEADLINE_DATE_PATTERN) ??
-    findFirstMatch(cleanSegments, CONCRETE_DATE_PATTERN);
+    findAllMatches(cleanSegments, EXPLICIT_DEADLINE_DATE_PATTERN)
+      .filter(
+        (m) =>
+          !isNegatedOrSupersededMention(
+            turnTextByNumber.get(m.turnNumber) ?? "",
+            m.startOffset,
+          ),
+      )
+      .at(-1) ??
+    findAllMatches(cleanSegments, CONCRETE_DATE_PATTERN)
+      .filter(
+        (m) =>
+          !isNegatedOrSupersededMention(
+            turnTextByNumber.get(m.turnNumber) ?? "",
+            m.startOffset,
+          ),
+      )
+      .at(-1) ??
+    null;
 
   const isMicroBudgetForComplexSystem = (() => {
     if (!preliminaryBudgetMatch) return false;
@@ -1015,16 +1464,142 @@ export function runDeterministicFallback(
 
   const hasScopeContradiction =
     scopeResolutionMatch === null &&
+    shorthandScope === null &&
     ((isOnePageClaim && matchedHeavyFeatures.length >= 3) ||
       (matchedHeavyFeatures.length >= 3 &&
         (urgentDeadlineStillActive || isMicroBudgetForComplexSystem)));
 
-  const resolvedScopeMatch =
+  const proseResolvedScopeMatch =
     scopeResolutionMatch && scopeMatch
       ? scopeMatch.turnNumber > scopeResolutionMatch.turnNumber
         ? scopeMatch
         : scopeResolutionMatch
       : (scopeResolutionMatch ?? scopeMatch);
+
+  const useShorthandScope =
+    shorthandScope !== null &&
+    (proseResolvedScopeMatch === null ||
+      shorthandScope.turnNumber > proseResolvedScopeMatch.turnNumber);
+
+  const resolvedScopeMatch: TextMatch | null =
+    useShorthandScope && shorthandScope
+      ? {
+          turnNumber: shorthandScope.turnNumber,
+          quote: shorthandScope.code,
+          startOffset: shorthandScope.startOffset,
+          endOffset: shorthandScope.endOffset,
+        }
+      : proseResolvedScopeMatch;
+
+  const resolvedScopeDisplayValue =
+    useShorthandScope && shorthandScope
+      ? shorthandScope.resolvedText
+      : proseResolvedScopeMatch?.quote ?? null;
+
+  // Reconcile Primary Deliverable against newer-turn scope conflict resolution so superseded "1-page" phrases never contaminate confirmed scope
+  const deliverableSupersededByScopeResolution =
+    deliverableMatch !== null &&
+    ONE_PAGE_SCOPE_PATTERN.test(deliverableMatch.quote) &&
+    resolvedScopeMatch !== null &&
+    resolvedScopeDisplayValue !== null &&
+    resolvedScopeMatch.turnNumber > deliverableMatch.turnNumber &&
+    !ONE_PAGE_SCOPE_PATTERN.test(resolvedScopeDisplayValue);
+
+  let activeProjectType: string = TO_BE_CONFIRMED;
+
+  if (
+    deliverableSupersededByScopeResolution &&
+    deliverableMatch &&
+    resolvedScopeMatch &&
+    resolvedScopeDisplayValue
+  ) {
+    const resolvedDeliverableLabel = buildResolvedDeliverableLabel(
+      resolvedScopeDisplayValue,
+      deliverableMatch.quote,
+      isWebOrAppProject,
+    );
+    activeProjectType = resolvedDeliverableLabel;
+    const deliverableQuoteMatch = trimBriefPrefixMatch(resolvedScopeMatch);
+
+    rawItems.unshift({
+      id: nextId("deliverable"),
+      title: "Primary project deliverable",
+      category: "deliverable",
+      status: "confirmed",
+      turnNumber: deliverableQuoteMatch.turnNumber,
+      summary: `Resolved scope: ${resolvedDeliverableLabel}.`,
+      sourceQuote: deliverableQuoteMatch.quote,
+      startOffset: deliverableQuoteMatch.startOffset,
+      endOffset: deliverableQuoteMatch.endOffset,
+      verifiedExactMatch: false,
+      entailmentVerdict: "supported",
+      isImplicit: false,
+      riskReason: null,
+      debtTier: null,
+      earsCriterion: null,
+    });
+
+    const supersededSpan =
+      scopeMatch &&
+      scopeMatch.turnNumber === deliverableMatch.turnNumber &&
+      ONE_PAGE_SCOPE_PATTERN.test(scopeMatch.quote)
+        ? scopeMatch
+        : deliverableMatch;
+    rawItems.push({
+      id: nextId("superseded-scope"),
+      title: "Superseded initial scope (1-page landing page)",
+      category: "scope",
+      status: "excluded",
+      turnNumber: supersededSpan.turnNumber,
+      summary: `Superseded in Turn ${resolvedScopeMatch.turnNumber} after client selected "${stripBriefLabelPrefix(resolvedScopeDisplayValue)}".`,
+      sourceQuote: supersededSpan.quote,
+      startOffset: supersededSpan.startOffset,
+      endOffset: supersededSpan.endOffset,
+      verifiedExactMatch: false,
+      entailmentVerdict: "supported",
+      isImplicit: false,
+      riskReason: null,
+      debtTier: null,
+      earsCriterion: null,
+    });
+  } else if (deliverableMatch) {
+    activeProjectType = stripBriefLabelPrefix(deliverableMatch.quote);
+    rawItems.unshift({
+      id: nextId("deliverable"),
+      title: "Primary project deliverable",
+      category: "deliverable",
+      status: "confirmed",
+      turnNumber: deliverableMatch.turnNumber,
+      summary: `Client requested: ${deliverableMatch.quote}.`,
+      sourceQuote: deliverableMatch.quote,
+      startOffset: deliverableMatch.startOffset,
+      endOffset: deliverableMatch.endOffset,
+      verifiedExactMatch: false,
+      entailmentVerdict: "supported",
+      isImplicit: false,
+      riskReason: null,
+      debtTier: null,
+      earsCriterion: null,
+    });
+  } else {
+    rawItems.unshift({
+      id: nextId("deliverable"),
+      title: "Primary project deliverable",
+      category: "deliverable",
+      status: "missing",
+      turnNumber: turns[turns.length - 1]?.turnNumber ?? 0,
+      summary: "No concrete deliverable type was clearly identified.",
+      sourceQuote: null,
+      startOffset: null,
+      endOffset: null,
+      verifiedExactMatch: false,
+      entailmentVerdict: "not_applicable",
+      isImplicit: true,
+      riskReason: "Cannot scope effort without knowing what is being built.",
+      debtTier: 1,
+      earsCriterion: null,
+    });
+  }
 
   if (
     hasScopeContradiction &&
@@ -1051,7 +1626,7 @@ export function runDeterministicFallback(
       debtTier: 1,
       earsCriterion: null,
     });
-  } else if (resolvedScopeMatch) {
+  } else if (resolvedScopeMatch && resolvedScopeDisplayValue) {
     rawItems.push({
       id: nextId("scope"),
       title: isWebOrAppProject
@@ -1060,7 +1635,10 @@ export function runDeterministicFallback(
       category: "scope",
       status: "confirmed",
       turnNumber: resolvedScopeMatch.turnNumber,
-      summary: `Explicit scope confirmed: ${resolvedScopeMatch.quote}.`,
+      summary:
+        useShorthandScope && shorthandScope
+          ? `Client selected [${shorthandScope.code}]: "${shorthandScope.resolvedText}".`
+          : `Explicit scope confirmed: ${resolvedScopeMatch.quote}.`,
       sourceQuote: resolvedScopeMatch.quote,
       startOffset: resolvedScopeMatch.startOffset,
       endOffset: resolvedScopeMatch.endOffset,
@@ -1191,28 +1769,56 @@ export function runDeterministicFallback(
   }
 
   // Pre-detect responsibility clause so content-handoff dates ("supply copy by July 10") are never mistaken for project launch dates
-  const responsibilityMatch = findFirstMatch(cleanSegments, RESPONSIBILITY_PATTERN);
-
-  // 4. Timeline / Target Deadline
-  const explicitDeadlineMatch = findFirstMatch(
+  const proseResponsibilityMatch = findFirstMatch(
     cleanSegments,
-    EXPLICIT_DEADLINE_DATE_PATTERN,
+    RESPONSIBILITY_PATTERN,
   );
+  const shorthandResponsibility = shorthandByDim.get("responsibility") ?? null;
+  const useShorthandResponsibility =
+    shorthandResponsibility !== null &&
+    (proseResponsibilityMatch === null ||
+      shorthandResponsibility.turnNumber > proseResponsibilityMatch.turnNumber);
+
+  // 4. Timeline / Target Deadline (negation-aware so "(ignore Jan 25)" never overrides "Feb 10, 2027"!)
+  const explicitDeadlineMatch =
+    findAllMatches(cleanSegments, EXPLICIT_DEADLINE_DATE_PATTERN)
+      .filter(
+        (candidate) =>
+          !isNegatedOrSupersededMention(
+            turnTextByNumber.get(candidate.turnNumber) ?? "",
+            candidate.startOffset,
+          ),
+      )
+      .at(-1) ?? null;
   const fallbackDateCandidates = findAllMatches(
     cleanSegments,
     CONCRETE_DATE_PATTERN,
   ).filter((candidate) => {
-    if (!responsibilityMatch) return true;
+    const turnText = turnTextByNumber.get(candidate.turnNumber) ?? "";
+    if (isNegatedOrSupersededMention(turnText, candidate.startOffset)) {
+      return false;
+    }
+    if (!proseResponsibilityMatch) return true;
     const insideResponsibilityClause =
-      candidate.turnNumber === responsibilityMatch.turnNumber &&
-      candidate.startOffset >= responsibilityMatch.startOffset &&
-      candidate.endOffset <= responsibilityMatch.endOffset;
+      candidate.turnNumber === proseResponsibilityMatch.turnNumber &&
+      candidate.startOffset >= proseResponsibilityMatch.startOffset &&
+      candidate.endOffset <= proseResponsibilityMatch.endOffset;
     return !insideResponsibilityClause;
   });
-  const concreteDateMatch =
+  const proseConcreteDateMatch =
     explicitDeadlineMatch ??
     fallbackDateCandidates[fallbackDateCandidates.length - 1] ??
     null;
+  const shorthandTimeline = shorthandByDim.get("timeline") ?? null;
+  const useShorthandTimeline =
+    shorthandTimeline !== null &&
+    (proseConcreteDateMatch === null ||
+      shorthandTimeline.turnNumber > proseConcreteDateMatch.turnNumber);
+  const concreteDateDisplayValue =
+    useShorthandTimeline && shorthandTimeline
+      ? shorthandTimeline.resolvedText
+      : proseConcreteDateMatch?.quote ?? null;
+
   const weekdayDeadlineMatch = findFirstMatch(
     cleanSegments,
     RELATIVE_WEEKDAY_DEADLINE_PATTERN,
@@ -1221,17 +1827,35 @@ export function runDeterministicFallback(
     (smell) => smell.category === "vague_timeframe",
   );
 
-  if (concreteDateMatch) {
+  if (useShorthandTimeline && shorthandTimeline) {
     rawItems.push({
       id: nextId("timeline"),
       title: "Target launch date",
       category: "timeline",
       status: "confirmed",
-      turnNumber: concreteDateMatch.turnNumber,
-      summary: `Concrete target timeline stated: ${concreteDateMatch.quote}.`,
-      sourceQuote: concreteDateMatch.quote,
-      startOffset: concreteDateMatch.startOffset,
-      endOffset: concreteDateMatch.endOffset,
+      turnNumber: shorthandTimeline.turnNumber,
+      summary: `Client selected [${shorthandTimeline.code}]: "${shorthandTimeline.resolvedText}".`,
+      sourceQuote: shorthandTimeline.code,
+      startOffset: shorthandTimeline.startOffset,
+      endOffset: shorthandTimeline.endOffset,
+      verifiedExactMatch: false,
+      entailmentVerdict: "supported",
+      isImplicit: false,
+      riskReason: null,
+      debtTier: null,
+      earsCriterion: null,
+    });
+  } else if (proseConcreteDateMatch) {
+    rawItems.push({
+      id: nextId("timeline"),
+      title: "Target launch date",
+      category: "timeline",
+      status: "confirmed",
+      turnNumber: proseConcreteDateMatch.turnNumber,
+      summary: `Concrete target timeline stated: ${proseConcreteDateMatch.quote}.`,
+      sourceQuote: proseConcreteDateMatch.quote,
+      startOffset: proseConcreteDateMatch.startOffset,
+      endOffset: proseConcreteDateMatch.endOffset,
       verifiedExactMatch: false,
       entailmentVerdict: "supported",
       isImplicit: false,
@@ -1297,8 +1921,27 @@ export function runDeterministicFallback(
     });
   }
 
-  // 5. Budget Constraint (strictly from untainted cleanSegments!)
-  const budgetMatch = findFirstMatch(cleanSegments, BUDGET_AMOUNT_PATTERN);
+  // 5. Budget Constraint (strictly from untainted cleanSegments, ignoring negated budgets!)
+  const proseBudgetMatch =
+    findAllMatches(cleanSegments, BUDGET_AMOUNT_PATTERN)
+      .filter(
+        (candidate) =>
+          !isNegatedOrSupersededMention(
+            turnTextByNumber.get(candidate.turnNumber) ?? "",
+            candidate.startOffset,
+          ),
+      )
+      .at(-1) ?? null;
+  const shorthandBudget = shorthandByDim.get("budget") ?? null;
+  const useShorthandBudget =
+    shorthandBudget !== null &&
+    (proseBudgetMatch === null ||
+      shorthandBudget.turnNumber > proseBudgetMatch.turnNumber);
+  const budgetDisplayValue =
+    useShorthandBudget && shorthandBudget
+      ? shorthandBudget.resolvedText
+      : proseBudgetMatch?.quote ?? null;
+
   const vagueBudgetSmell = allSmells.find((smell) => {
     const p = smell.phrase.toLowerCase();
     return (
@@ -1310,17 +1953,35 @@ export function runDeterministicFallback(
     );
   });
 
-  if (budgetMatch) {
+  if (useShorthandBudget && shorthandBudget) {
     rawItems.push({
       id: nextId("budget"),
       title: "Budget constraint",
       category: "budget",
       status: "confirmed",
-      turnNumber: budgetMatch.turnNumber,
-      summary: `Client stated budget constraint: ${budgetMatch.quote}.`,
-      sourceQuote: budgetMatch.quote,
-      startOffset: budgetMatch.startOffset,
-      endOffset: budgetMatch.endOffset,
+      turnNumber: shorthandBudget.turnNumber,
+      summary: `Client selected [${shorthandBudget.code}]: "${shorthandBudget.resolvedText}".`,
+      sourceQuote: shorthandBudget.code,
+      startOffset: shorthandBudget.startOffset,
+      endOffset: shorthandBudget.endOffset,
+      verifiedExactMatch: false,
+      entailmentVerdict: "supported",
+      isImplicit: false,
+      riskReason: null,
+      debtTier: null,
+      earsCriterion: null,
+    });
+  } else if (proseBudgetMatch) {
+    rawItems.push({
+      id: nextId("budget"),
+      title: "Budget constraint",
+      category: "budget",
+      status: "confirmed",
+      turnNumber: proseBudgetMatch.turnNumber,
+      summary: `Client stated budget constraint: ${proseBudgetMatch.quote}.`,
+      sourceQuote: proseBudgetMatch.quote,
+      startOffset: proseBudgetMatch.startOffset,
+      endOffset: proseBudgetMatch.endOffset,
       verifiedExactMatch: false,
       entailmentVerdict: "supported",
       isImplicit: false,
@@ -1368,18 +2029,41 @@ export function runDeterministicFallback(
     });
   }
 
-  // 6. Content & Asset Responsibility (already located above for launch-date disambiguation)
-  if (responsibilityMatch) {
+  // 6. Content & Asset Responsibility
+  const responsibilityDisplayValue =
+    useShorthandResponsibility && shorthandResponsibility
+      ? shorthandResponsibility.resolvedText
+      : proseResponsibilityMatch?.quote ?? null;
+
+  if (useShorthandResponsibility && shorthandResponsibility) {
     rawItems.push({
       id: nextId("responsibility"),
       title: "Content and asset owner",
       category: "responsibility",
       status: "confirmed",
-      turnNumber: responsibilityMatch.turnNumber,
-      summary: responsibilityMatch.quote,
-      sourceQuote: responsibilityMatch.quote,
-      startOffset: responsibilityMatch.startOffset,
-      endOffset: responsibilityMatch.endOffset,
+      turnNumber: shorthandResponsibility.turnNumber,
+      summary: `Client selected [${shorthandResponsibility.code}]: "${shorthandResponsibility.resolvedText}".`,
+      sourceQuote: shorthandResponsibility.code,
+      startOffset: shorthandResponsibility.startOffset,
+      endOffset: shorthandResponsibility.endOffset,
+      verifiedExactMatch: false,
+      entailmentVerdict: "supported",
+      isImplicit: false,
+      riskReason: null,
+      debtTier: null,
+      earsCriterion: null,
+    });
+  } else if (proseResponsibilityMatch) {
+    rawItems.push({
+      id: nextId("responsibility"),
+      title: "Content and asset owner",
+      category: "responsibility",
+      status: "confirmed",
+      turnNumber: proseResponsibilityMatch.turnNumber,
+      summary: proseResponsibilityMatch.quote,
+      sourceQuote: proseResponsibilityMatch.quote,
+      startOffset: proseResponsibilityMatch.startOffset,
+      endOffset: proseResponsibilityMatch.endOffset,
       verifiedExactMatch: false,
       entailmentVerdict: "supported",
       isImplicit: false,
@@ -1408,24 +2092,52 @@ export function runDeterministicFallback(
   }
 
   // 7. Definition of Done / Acceptance Criteria
-  const acceptanceMatch = findFirstMatch(cleanSegments, ACCEPTANCE_PATTERN);
-  if (acceptanceMatch) {
+  const proseAcceptanceMatch = findFirstMatch(cleanSegments, ACCEPTANCE_PATTERN);
+  const shorthandAcceptance = shorthandByDim.get("acceptance") ?? null;
+  const useShorthandAcceptance =
+    shorthandAcceptance !== null &&
+    (proseAcceptanceMatch === null ||
+      shorthandAcceptance.turnNumber > proseAcceptanceMatch.turnNumber);
+  const acceptanceDisplayValue =
+    useShorthandAcceptance && shorthandAcceptance
+      ? shorthandAcceptance.resolvedText
+      : proseAcceptanceMatch?.quote ?? null;
+
+  if (useShorthandAcceptance && shorthandAcceptance) {
     rawItems.push({
       id: nextId("acceptance"),
       title: "Definition of Done",
       category: "acceptance",
       status: "confirmed",
-      turnNumber: acceptanceMatch.turnNumber,
-      summary: acceptanceMatch.quote,
-      sourceQuote: acceptanceMatch.quote,
-      startOffset: acceptanceMatch.startOffset,
-      endOffset: acceptanceMatch.endOffset,
+      turnNumber: shorthandAcceptance.turnNumber,
+      summary: `Client selected [${shorthandAcceptance.code}]: "${shorthandAcceptance.resolvedText}".`,
+      sourceQuote: shorthandAcceptance.code,
+      startOffset: shorthandAcceptance.startOffset,
+      endOffset: shorthandAcceptance.endOffset,
       verifiedExactMatch: false,
       entailmentVerdict: "supported",
       isImplicit: false,
       riskReason: null,
       debtTier: null,
-      earsCriterion: `WHEN final release verification runs, THE SYSTEM SHALL satisfy: ${acceptanceMatch.quote}.`,
+      earsCriterion: `WHEN final release verification runs, THE SYSTEM SHALL satisfy: ${shorthandAcceptance.resolvedText}.`,
+    });
+  } else if (proseAcceptanceMatch) {
+    rawItems.push({
+      id: nextId("acceptance"),
+      title: "Definition of Done",
+      category: "acceptance",
+      status: "confirmed",
+      turnNumber: proseAcceptanceMatch.turnNumber,
+      summary: proseAcceptanceMatch.quote,
+      sourceQuote: proseAcceptanceMatch.quote,
+      startOffset: proseAcceptanceMatch.startOffset,
+      endOffset: proseAcceptanceMatch.endOffset,
+      verifiedExactMatch: false,
+      entailmentVerdict: "supported",
+      isImplicit: false,
+      riskReason: null,
+      debtTier: null,
+      earsCriterion: `WHEN final release verification runs, THE SYSTEM SHALL satisfy: ${proseAcceptanceMatch.quote}.`,
     });
   } else {
     rawItems.push({
@@ -1514,7 +2226,32 @@ export function runDeterministicFallback(
     cleanSegments,
     DESIGN_DIRECTION_PATTERN,
   );
-  if (designDirectionMatch) {
+  const shorthandDesign = shorthandByDim.get("design") ?? null;
+  const useShorthandDesign =
+    shorthandDesign !== null &&
+    (designDirectionMatch === null ||
+      shorthandDesign.turnNumber > designDirectionMatch.turnNumber);
+
+  if (useShorthandDesign && shorthandDesign) {
+    confirmedConstraintQuotes.push(shorthandDesign.resolvedText);
+    rawItems.push({
+      id: nextId("design-direction"),
+      title: "Visual style & design direction",
+      category: "constraint",
+      status: "confirmed",
+      turnNumber: shorthandDesign.turnNumber,
+      summary: `Client selected [${shorthandDesign.code}]: "${shorthandDesign.resolvedText}".`,
+      sourceQuote: shorthandDesign.code,
+      startOffset: shorthandDesign.startOffset,
+      endOffset: shorthandDesign.endOffset,
+      verifiedExactMatch: false,
+      entailmentVerdict: "supported",
+      isImplicit: false,
+      riskReason: null,
+      debtTier: null,
+      earsCriterion: null,
+    });
+  } else if (designDirectionMatch) {
     confirmedConstraintQuotes.push(designDirectionMatch.quote);
     rawItems.push({
       id: nextId("design-direction"),
@@ -1607,33 +2344,36 @@ export function runDeterministicFallback(
   const finalItems = guarded.items;
 
   // Assemble candidate DraftBrief and lock unbacked fields via Gate 3 sanitizeDraftBrief
-  const confirmedFeatureQuotes = matchedFeatureItems
-    .filter((item) =>
-      finalItems.some(
-        (verified) =>
-          verified.id === item.id &&
-          verified.status === "confirmed" &&
-          verified.verifiedExactMatch,
-      ),
-    )
-    .map((item) => item.sourceQuote ?? "")
-    .filter(Boolean);
+  const confirmedFeatureQuotes = deduplicateFeatureQuotes(
+    matchedFeatureItems
+      .filter((item) =>
+        finalItems.some(
+          (verified) =>
+            verified.id === item.id &&
+            verified.status === "confirmed" &&
+            verified.verifiedExactMatch,
+        ),
+      )
+      .map((item) => item.sourceQuote ?? "")
+      .filter(Boolean),
+  );
 
   const candidateBrief: DraftBrief = {
-    projectType: deliverableMatch?.quote ?? TO_BE_CONFIRMED,
-    projectGoal: deliverableMatch
-      ? confirmedFeatureQuotes.length > 0
-        ? `${deliverableMatch.quote} (${confirmedFeatureQuotes.join(", ")})`
-        : deliverableMatch.quote
-      : TO_BE_CONFIRMED,
-    targetDeadline: concreteDateMatch?.quote ?? TO_BE_CONFIRMED,
-    pageOrScopeSize:
-      !hasScopeContradiction && resolvedScopeMatch
-        ? resolvedScopeMatch.quote
+    projectType: activeProjectType,
+    projectGoal:
+      activeProjectType !== TO_BE_CONFIRMED
+        ? confirmedFeatureQuotes.length > 0
+          ? `${activeProjectType} (${confirmedFeatureQuotes.join(", ")})`
+          : activeProjectType
         : TO_BE_CONFIRMED,
-    contentOwner: responsibilityMatch?.quote ?? TO_BE_CONFIRMED,
-    budgetConstraint: budgetMatch?.quote ?? TO_BE_CONFIRMED,
-    definitionOfDone: acceptanceMatch?.quote ?? TO_BE_CONFIRMED,
+    targetDeadline: concreteDateDisplayValue ?? TO_BE_CONFIRMED,
+    pageOrScopeSize:
+      !hasScopeContradiction && resolvedScopeDisplayValue
+        ? resolvedScopeDisplayValue
+        : TO_BE_CONFIRMED,
+    contentOwner: responsibilityDisplayValue ?? TO_BE_CONFIRMED,
+    budgetConstraint: budgetDisplayValue ?? TO_BE_CONFIRMED,
+    definitionOfDone: acceptanceDisplayValue ?? TO_BE_CONFIRMED,
     confirmedConstraints: confirmedConstraintQuotes,
     outOfScopeExclusions: exclusionMatches.map((entry) => entry.quote),
   };

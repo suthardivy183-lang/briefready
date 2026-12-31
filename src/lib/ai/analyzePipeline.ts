@@ -1,12 +1,15 @@
 import { z } from "zod";
 import {
   BriefAnalysisResponseSchema,
+  ClientQuestionSchema,
   EvidenceItemSchema,
   MAX_TOTAL_MESSAGE_CHARS,
   MIN_TOTAL_MESSAGE_CHARS,
   type BriefAnalysisResponse,
   type ChecklistItem,
+  type ClientQuestion,
   type DebtTier,
+  type DraftBrief,
   type EvidenceItem,
   type EvidenceTurn,
   type ItemCategory,
@@ -27,11 +30,15 @@ import {
 } from "@/lib/ai/passBVerify";
 import {
   sanitizeDraftBrief,
+  stripBriefLabelPrefix,
   verifyExtractionAgainstSource,
 } from "@/lib/citationVerifier";
 import { applySameTurnContradictionGuard } from "@/lib/contradictionGuard";
 import { calculateDecisionDebt } from "@/lib/decisionDebt";
-import { runDeterministicFallback } from "@/lib/deterministicFallback";
+import {
+  buildQuestions,
+  runDeterministicFallback,
+} from "@/lib/deterministicFallback";
 import { detectInjectionSignals } from "@/lib/injectionGuard";
 import { maskSensitiveData } from "@/lib/piiMasker";
 import { lintRequirementsSmells } from "@/lib/smellLinter";
@@ -50,10 +57,17 @@ export const AnalyzeTurnPayloadSchema = z.object({
   rawText: z.string(),
 });
 
+export const QuestionHistoryEntrySchema = z.object({
+  turnNumber: z.number().int().positive(),
+  questions: z.array(ClientQuestionSchema).max(5),
+});
+
 export const AnalyzeRequestSchema = z.object({
   turns: z.array(AnalyzeTurnPayloadSchema).min(1),
   maskPii: z.boolean().default(false),
   previousItems: z.array(EvidenceItemSchema).optional(),
+  previousQuestions: z.array(ClientQuestionSchema).max(5).optional(),
+  questionHistory: z.array(QuestionHistoryEntrySchema).optional(),
 });
 
 export type AnalyzeRequestPayload = z.infer<typeof AnalyzeRequestSchema>;
@@ -186,6 +200,32 @@ interface TurnSmells {
   smells: LintSmell[];
 }
 
+const BUDGET_SMELL_PATTERN =
+  /^(?:cheap|tight\s+budget|reasonable|affordable|around\s+\d)/i;
+
+const VISUAL_STYLE_SMELL_WORDS = new Set([
+  "modern",
+  "simple",
+  "clean",
+  "sleek",
+  "minimal",
+  "minimalist",
+  "luxury",
+  "minimalist luxury",
+  "elegant",
+  "high-end",
+  "eye-catching",
+  "world-class",
+  "nice",
+  "professional",
+  "premium",
+  "intuitive",
+  "user-friendly",
+]);
+
+const DESIGN_DIRECTION_ITEM_PATTERN =
+  /\b(?:visual|design|style|theme|palette|brand|reference|inspiration|aesthetic|look|figma|layout|minimal|editorial|dark\s+mode|light\s+mode)\b/i;
+
 function classifySmellDefaults(smell: LintSmell): {
   category: ItemCategory;
   debtTier: DebtTier;
@@ -207,7 +247,7 @@ function classifySmellDefaults(smell: LintSmell): {
         title: `Open-ended scope list ("${smell.phrase}")`,
       };
     case "subjective_adjective":
-      if (lowered === "cheap") {
+      if (BUDGET_SMELL_PATTERN.test(lowered)) {
         return {
           category: "budget",
           debtTier: 1,
@@ -247,13 +287,112 @@ function classifySmellDefaults(smell: LintSmell): {
   }
 }
 
+const LATER_TURN_CLEAN_SCOPE_PATTERN =
+  /\bscope\s*:|\b(?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:[-–—]|to)\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:core\s+|main\s+|marketing\s+)?(?:pages?|screens?|modules?)|(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*[- ]?\s*(?:core\s+|main\s+|marketing\s+)?(?:pages?|screens?|modules?)|single\s+landing\s+page|full\s+(?:multi-module\s+)?platform|mvp\s+only)\b/i;
+
+const OPEN_LIST_PHRASE_PATTERN =
+  /\b(?:etc\.?|and\s+so\s+on|and\s+more|such\s+as|like\s+that|things\s+like)\b/i;
+
+function isGate1SmellSuperseded(
+  smell: LintSmell,
+  turnNumber: number,
+  items: readonly EvidenceItem[],
+  turns: readonly EvidenceTurn[] = [],
+): boolean {
+  const loweredPhrase = smell.phrase.toLowerCase();
+
+  // 1. Vague timeframes ("ASAP", "quickly", "soon") & "fast" cleared by newer confirmed timeline
+  if (smell.category === "vague_timeframe" || loweredPhrase === "fast") {
+    return items.some(
+      (item) =>
+        item.category === "timeline" &&
+        item.status === "confirmed" &&
+        item.turnNumber > turnNumber,
+    );
+  }
+
+  // 2. Subjective/approximate budget terms ("cheap", "tight budget", "around 15k") cleared by newer confirmed budget
+  if (
+    smell.category === "subjective_adjective" &&
+    BUDGET_SMELL_PATTERN.test(loweredPhrase)
+  ) {
+    return items.some(
+      (item) =>
+        item.category === "budget" &&
+        item.status === "confirmed" &&
+        item.turnNumber > turnNumber,
+    );
+  }
+
+  // 3. Open-ended scope lists ("etc.", "and so on") cleared by:
+  //    (a) a newer confirmed scope OR scope-defining deliverable, OR
+  //    (b) a newer client turn explicitly supplying a clean scope boundary (e.g., "Scope: 3–5 core marketing pages")
+  //        with no open-list phrase — preventing infinite loops if Pass A anchored scope back to an earlier turn.
+  if (smell.category === "open_list") {
+    const clearedByItem = items.some(
+      (item) =>
+        item.status === "confirmed" &&
+        item.turnNumber > turnNumber &&
+        (item.category === "scope" || item.category === "deliverable"),
+    );
+    if (clearedByItem) {
+      return true;
+    }
+
+    const clearedByLaterTurnText = turns.some(
+      (turn) =>
+        turn.turnNumber > turnNumber &&
+        LATER_TURN_CLEAN_SCOPE_PATTERN.test(turn.rawText) &&
+        !OPEN_LIST_PHRASE_PATTERN.test(turn.rawText),
+    );
+    if (clearedByLaterTurnText) {
+      return true;
+    }
+  }
+
+  // 4. Subjective visual/style adjectives ("modern", "simple", "clean", "sleek", "minimal", etc.)
+  //    cleared when a newer turn confirms visual/design direction, OR when the word sits inside
+  //    a same-turn confirmed design-direction choice (e.g. "Clean editorial light theme with minimal animations").
+  if (
+    smell.category === "subjective_adjective" &&
+    VISUAL_STYLE_SMELL_WORDS.has(loweredPhrase)
+  ) {
+    return items.some((item) => {
+      if (item.status !== "confirmed" || item.category !== "constraint") {
+        return false;
+      }
+      const isDesignConstraint = DESIGN_DIRECTION_ITEM_PATTERN.test(
+        `${item.title} ${item.summary} ${item.sourceQuote ?? ""}`,
+      );
+      if (!isDesignConstraint) {
+        return false;
+      }
+      if (item.turnNumber > turnNumber) {
+        return true;
+      }
+      if (
+        item.turnNumber === turnNumber &&
+        item.sourceQuote &&
+        item.sourceQuote.toLowerCase().includes(loweredPhrase)
+      ) {
+        return true;
+      }
+      return false;
+    });
+  }
+
+  return false;
+}
+
 /**
  * Pipeline Step 4: Merges any Gate 1 smells that Pass A omitted so obvious
- * ambiguous terms (modern, simple, ASAP, etc.) never silently slip through.
+ * ambiguous terms (modern, simple, ASAP, etc.) never silently slip through,
+ * while never re-injecting smells already resolved by a newer confirmed turn.
  */
 export function mergeMissedGate1Smells(
   items: readonly EvidenceItem[],
   smellsByTurn: readonly TurnSmells[],
+  turns: readonly EvidenceTurn[] = [],
 ): EvidenceItem[] {
   const merged: EvidenceItem[] = items.map((item) => ({ ...item }));
   let addedSeq = 1;
@@ -262,17 +401,8 @@ export function mergeMissedGate1Smells(
     for (const smell of smells) {
       const loweredPhrase = smell.phrase.toLowerCase();
 
-      // If a later turn already confirmed a concrete timeline, don't re-add stale vague timeframes from an earlier turn
-      if (smell.category === "vague_timeframe") {
-        const supersededByNewerConfirmedTimeline = merged.some(
-          (item) =>
-            item.category === "timeline" &&
-            item.status === "confirmed" &&
-            item.turnNumber > turnNumber,
-        );
-        if (supersededByNewerConfirmedTimeline) {
-          continue;
-        }
+      if (isGate1SmellSuperseded(smell, turnNumber, merged, turns)) {
+        continue;
       }
 
       const alreadyCovered = merged.some((item) => {
@@ -356,6 +486,311 @@ export function deduplicateConfirmedSingletons(
     }
     return true;
   });
+}
+
+const ONE_PAGE_PHRASE_PATTERN =
+  /\b(?:1\s*[- ]?\s*page|one\s*[- ]?\s*page|single\s*[- ]?\s*page|single\s+landing\s+page)\b/i;
+
+/**
+ * Eliminates old-hypothesis contamination and overlapping feature duplicates
+ * across both Live AI and multi-turn responses:
+ * 1. If a later turn confirms a non-1-page scope resolution, demotes any earlier
+ *    "1-page" deliverable/scope item to "excluded" (superseded), cleans projectType/
+ *    projectGoal, and drops superseded "1-page" confirmed checklist entries.
+ * 2. Deduplicates confirmed features whose sourceQuote overlaps a longer confirmed
+ *    feature on the same turn (e.g., "member login" inside "member login portal").
+ */
+export function reconcileSupersededScopeAndFeatures(
+  items: readonly EvidenceItem[],
+  draftBrief: DraftBrief,
+  checklist: readonly ChecklistItem[],
+): {
+  items: EvidenceItem[];
+  draftBrief: DraftBrief;
+  checklist: ChecklistItem[];
+} {
+  // 1. Deduplicate overlapping confirmed feature items (keep longest span first)
+  const confirmedFeatureItems = items
+    .filter((item) => item.category === "feature" && item.status === "confirmed")
+    .sort((a, b) => (b.sourceQuote?.length ?? 0) - (a.sourceQuote?.length ?? 0));
+
+  const droppedFeatureIds = new Set<string>();
+  const keptFeatures: EvidenceItem[] = [];
+
+  for (const feature of confirmedFeatureItems) {
+    const q = feature.sourceQuote?.trim().toLowerCase() ?? "";
+    const overlapsExisting = keptFeatures.some((existing) => {
+      if (
+        existing.turnNumber === feature.turnNumber &&
+        existing.startOffset !== null &&
+        existing.endOffset !== null &&
+        feature.startOffset !== null &&
+        feature.endOffset !== null &&
+        feature.startOffset < existing.endOffset &&
+        feature.endOffset > existing.startOffset
+      ) {
+        return true;
+      }
+      const existingQ = existing.sourceQuote?.trim().toLowerCase() ?? "";
+      return q.length > 0 && existingQ.length > q.length && existingQ.includes(q);
+    });
+
+    if (overlapsExisting) {
+      droppedFeatureIds.add(feature.id);
+    } else {
+      keptFeatures.push(feature);
+    }
+  }
+
+  let nextItems = items.filter((item) => !droppedFeatureIds.has(item.id));
+
+  // 2. Check whether a newer turn confirmed a non-1-page scope superseding an earlier 1-page deliverable/scope
+  const newerResolvedScope = nextItems
+    .filter(
+      (item) =>
+        item.status === "confirmed" &&
+        item.verifiedExactMatch &&
+        (item.category === "scope" || item.category === "deliverable") &&
+        item.turnNumber >= 2 &&
+        item.sourceQuote !== null &&
+        !ONE_PAGE_PHRASE_PATTERN.test(item.sourceQuote),
+    )
+    .sort((a, b) => b.turnNumber - a.turnNumber)[0];
+
+  const earlierOnePageItems = newerResolvedScope
+    ? nextItems.filter(
+        (item) =>
+          item.status === "confirmed" &&
+          (item.category === "deliverable" || item.category === "scope") &&
+          item.turnNumber < newerResolvedScope.turnNumber &&
+          ONE_PAGE_PHRASE_PATTERN.test(
+            `${item.sourceQuote ?? ""} ${item.summary}`,
+          ),
+      )
+    : [];
+
+  let nextBrief = { ...draftBrief };
+  let nextChecklist = checklist.map((entry) => ({ ...entry }));
+
+  if (newerResolvedScope && earlierOnePageItems.length > 0) {
+    const supersededIds = new Set(earlierOnePageItems.map((item) => item.id));
+    const cleanResolvedScope = stripBriefLabelPrefix(
+      newerResolvedScope.sourceQuote ?? newerResolvedScope.summary,
+    );
+
+    nextItems = nextItems.map((item) =>
+      supersededIds.has(item.id)
+        ? {
+            ...item,
+            title: "Superseded initial scope (1-page landing page)",
+            category: "scope",
+            status: "excluded",
+            summary: `Superseded in Turn ${newerResolvedScope.turnNumber} by "${cleanResolvedScope}".`,
+            debtTier: null,
+            earsCriterion: null,
+          }
+        : item,
+    );
+
+    const cleanScopeBase = cleanResolvedScope
+      .replace(/\s+with\s+revised\s+[^.,;!\n]+$/i, "")
+      .trim();
+
+    if (ONE_PAGE_PHRASE_PATTERN.test(nextBrief.projectType)) {
+      nextBrief = {
+        ...nextBrief,
+        projectType: cleanScopeBase || cleanResolvedScope,
+      };
+    }
+
+    if (ONE_PAGE_PHRASE_PATTERN.test(nextBrief.projectGoal)) {
+      const featureLabels = keptFeatures
+        .map((f) => f.sourceQuote?.trim() ?? "")
+        .filter(Boolean);
+      nextBrief = {
+        ...nextBrief,
+        projectGoal:
+          featureLabels.length > 0
+            ? `${nextBrief.projectType} (${featureLabels.join(", ")})`
+            : nextBrief.projectType,
+      };
+    }
+
+    nextChecklist = nextChecklist.filter(
+      (entry) =>
+        !(
+          entry.status === "confirmed" &&
+          ONE_PAGE_PHRASE_PATTERN.test(
+            `${entry.task} ${entry.sourceQuote ?? ""}`,
+          )
+        ),
+    );
+  }
+
+  return {
+    items: nextItems,
+    draftBrief: nextBrief,
+    checklist: nextChecklist,
+  };
+}
+
+const QUESTION_TIER_ORDER: Readonly<Record<ClientQuestion["tier"], number>> = {
+  blocker: 0,
+  important: 1,
+  design: 2,
+};
+
+function inferQuestionTopicKey(question: ClientQuestion): string | null {
+  switch (question.id) {
+    case "q-scope":
+      return "scope";
+    case "q-timeline":
+      return "timeline";
+    case "q-budget":
+      return "budget";
+    case "q-booking-workflow":
+      return "booking";
+    case "q-content-owner":
+      return "responsibility";
+    case "q-dod":
+      return "acceptance";
+    case "q-design":
+      return "design";
+    default:
+      break;
+  }
+
+  const lower = question.question.toLowerCase();
+  if (/\b(?:done|complete|criteria|sign-?off|acceptance|handoff)\b/.test(lower)) {
+    return "acceptance";
+  }
+  if (/\b(?:booking|appointment|scheduling)\b/.test(lower)) {
+    return "booking";
+  }
+  if (/\b(?:supply|copy|assets?|photography|content\s+owner|raw\s+source)\b/.test(lower)) {
+    return "responsibility";
+  }
+  if (/\b(?:budget|price|pricing|cost)\b/.test(lower)) {
+    return "budget";
+  }
+  if (/\b(?:visual|design|reference\s+website|brand\s+guideline|aesthetic|style|theme|palette)\b/.test(lower)) {
+    return "design";
+  }
+  if (/\b(?:pages?|screens?|scope|length|output\s+format|module|etc)\b/.test(lower)) {
+    return "scope";
+  }
+  if (/\b(?:launch\s+date|delivery\s+date|deadline|timeline|target\s+date|when)\b/.test(lower)) {
+    return "timeline";
+  }
+  return null;
+}
+
+/**
+ * Guarantees consistency between final unresolved items (after Gate 1 smell
+ * merge, Gate 3 citation downgrade, Pass B entailment, and contradiction guard)
+ * and the outgoing follow-up questions list:
+ * - Never returns 0 questions while unresolved items still exist.
+ * - Drops stale questions whose target items are all resolved.
+ * - Preserves Pass A's questions when valid, fills any missing blocker/design
+ *   questions deterministically, and strictly enforces the <= 5 question cap.
+ */
+export function reconcileQuestionsWithUnresolvedItems(
+  items: readonly EvidenceItem[],
+  existingQuestions: readonly ClientQuestion[],
+): ClientQuestion[] {
+  const unresolvedItems = items.filter(
+    (item) =>
+      item.status === "missing" ||
+      item.status === "unclear" ||
+      item.status === "conflict" ||
+      item.status === "unverified",
+  );
+
+  if (unresolvedItems.length === 0) {
+    return [];
+  }
+
+  const unresolvedIds = new Set(unresolvedItems.map((item) => item.id));
+  const deliverableText = items
+    .filter((i) => i.category === "deliverable")
+    .map((i) => `${i.title} ${i.summary} ${i.sourceQuote ?? ""}`)
+    .join(" ")
+    .toLowerCase();
+  const looksNonWeb =
+    /\b(?:video|promo|brand\s+identity|logo|packaging|skincare|print|bottle|label|pitch\s+deck|slide\s+deck|brochure|flyer|podcast|copywriting|photoshoot|voice\s+receptionist|phone\s+calls?|figma|wireframes?)\b/.test(
+      deliverableText,
+    ) && !/\b(?:website|site|web\s+app|landing\s+page|portal|platform|dashboard|store|mobile\s+app)\b/.test(deliverableText);
+
+  // Keep Pass A / guard questions that still map to at least one unresolved item (or have no explicit item IDs)
+  const kept: ClientQuestion[] = [];
+  for (const question of existingQuestions) {
+    const stillRelevant =
+      question.resolvesItemIds.length === 0 ||
+      question.resolvesItemIds.some((id) => unresolvedIds.has(id));
+    if (stillRelevant) {
+      kept.push({ ...question });
+    }
+  }
+
+  const coveredItemIds = new Set<string>();
+  const coveredTopics = new Set<string>();
+  for (const q of kept) {
+    for (const id of q.resolvesItemIds) {
+      coveredItemIds.add(id);
+    }
+    const topic = inferQuestionTopicKey(q);
+    if (topic) coveredTopics.add(topic);
+  }
+
+  const synthesized = buildQuestions(items, !looksNonWeb);
+  for (const candidate of synthesized) {
+    const candidateTopic = inferQuestionTopicKey(candidate);
+    const alreadyCoveredById = candidate.resolvesItemIds.some((id) =>
+      coveredItemIds.has(id),
+    );
+    const alreadyCoveredByTopic =
+      candidateTopic !== null && coveredTopics.has(candidateTopic);
+
+    if (!alreadyCoveredById && !alreadyCoveredByTopic) {
+      kept.push(candidate);
+      for (const id of candidate.resolvesItemIds) {
+        coveredItemIds.add(id);
+      }
+      if (candidateTopic) coveredTopics.add(candidateTopic);
+    }
+  }
+
+  // Absolute safety net: if unresolved items remain (e.g., an unclear custom feature or Tier 2 constraint)
+  // and neither Pass A nor buildQuestions covered them, synthesize a crisp clarification question.
+  if (kept.length === 0) {
+    const topUnresolved = [...unresolvedItems].sort(
+      (a, b) => (a.debtTier ?? 3) - (b.debtTier ?? 3),
+    )[0]!;
+    const tier: ClientQuestion["tier"] =
+      topUnresolved.debtTier === 1
+        ? "blocker"
+        : topUnresolved.debtTier === 2
+          ? "important"
+          : "design";
+    kept.push({
+      id: `q-clarify-${topUnresolved.category}`,
+      tier,
+      question: `Could you clarify "${topUnresolved.title}" before we finalize the brief?`,
+      quickOptions: [
+        "Include in Phase 1 with exact details",
+        "Defer to Phase 2 (Out of Scope)",
+        "Keep standard default approach",
+      ],
+      resolvesItemIds: [topUnresolved.id],
+      whyItMatters:
+        topUnresolved.riskReason ??
+        "Clarifying open ambiguities prevents scope assumptions before quoting.",
+    });
+  }
+
+  return kept
+    .sort((a, b) => QUESTION_TIER_ORDER[a.tier] - QUESTION_TIER_ORDER[b.tier])
+    .slice(0, 5);
 }
 
 /**
@@ -468,6 +903,8 @@ export async function executeAnalyzePipeline(
     return runDeterministicFallback({
       turns: payload.turns,
       previousItems: payload.previousItems,
+      previousQuestions: payload.previousQuestions,
+      questionHistory: payload.questionHistory,
       maskPii: payload.maskPii,
       fallbackNotice: MISSING_API_KEY_NOTICE,
     });
@@ -498,11 +935,17 @@ export async function executeAnalyzePipeline(
     // Step 3: Pass A extraction
     const passA = await executePassA(turns, allLintSmells, injectionDetected, {
       apiKey,
+      previousQuestions: payload.previousQuestions,
+      questionHistory: payload.questionHistory,
       ...deps.passAOptions,
     });
 
     // Step 4: Merge Gate 1 smells missed by Pass A
-    const mergedItems = mergeMissedGate1Smells(passA.items, smellsByTurn);
+    const mergedItems = mergeMissedGate1Smells(
+      passA.items,
+      smellsByTurn,
+      turns,
+    );
 
     // Step 5: Gate 3 VERITYGATE deterministic citation & injection verification
     const gate3 = verifyExtractionAgainstSource(
@@ -514,6 +957,9 @@ export async function executeAnalyzePipeline(
     // Step 6: Pass B semantic entailment & cross-item contradiction audit on surviving confirmed items ONLY
     const passBOutput = await executePassB(gate3.verifiedItems, {
       apiKey,
+      turns,
+      previousQuestions: payload.previousQuestions,
+      questionHistory: payload.questionHistory,
       ...deps.passBOptions,
     });
     const passBApplied = applyPassBVerdicts(
@@ -523,16 +969,25 @@ export async function executeAnalyzePipeline(
       { failClosedOnMissingVerdict: true },
     );
 
-    // Step 7: Deduplicate superseded singleton confirmations + run shared same-turn contradiction guard
+    // Step 7: Deduplicate superseded singleton confirmations, eliminate superseded 1-page contamination, and run same-turn contradiction guard
     const dedupedItems = deduplicateConfirmedSingletons(passBApplied.items);
+    const scopeReconciled = reconcileSupersededScopeAndFeatures(
+      dedupedItems,
+      passA.draftBrief,
+      passBApplied.checklist,
+    );
     const guarded = applySameTurnContradictionGuard(
       turns,
-      dedupedItems,
+      scopeReconciled.items,
       passA.questions.slice(0, 5),
     );
     const finalItems = guarded.items;
-    const draftBrief = sanitizeDraftBrief(passA.draftBrief, finalItems);
-    const checklist = reconcileChecklist(passBApplied.checklist, finalItems);
+    const draftBrief = sanitizeDraftBrief(scopeReconciled.draftBrief, finalItems);
+    const checklist = reconcileChecklist(scopeReconciled.checklist, finalItems);
+    const questions = reconcileQuestionsWithUnresolvedItems(
+      finalItems,
+      guarded.questions,
+    );
     const decisionDebt = calculateDecisionDebt(finalItems);
     const latestTurnNumber =
       turns[turns.length - 1]?.turnNumber ?? turns.length;
@@ -553,7 +1008,7 @@ export async function executeAnalyzePipeline(
       items: finalItems,
       draftBrief,
       checklist,
-      questions: guarded.questions.slice(0, 5),
+      questions,
       decisionDebt,
       auditMetrics: {
         totalConfirmed: finalItems.filter((item) => item.status === "confirmed")
@@ -574,6 +1029,8 @@ export async function executeAnalyzePipeline(
     return runDeterministicFallback({
       turns: payload.turns,
       previousItems: payload.previousItems,
+      previousQuestions: payload.previousQuestions,
+      questionHistory: payload.questionHistory,
       maskPii: payload.maskPii,
       fallbackNotice: LIVE_AI_FALLBACK_NOTICE,
     });

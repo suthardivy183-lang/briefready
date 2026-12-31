@@ -34,6 +34,21 @@ const CITATION_DOWNGRADE_REASON =
 const INJECTION_CONTAINMENT_REASON =
   "Rejected by Injection Containment: evidence originated inside a prompt-injection directive and was converted to missing.";
 
+const UNANCHORED_DEADLINE_DOWNGRADE_REASON =
+  "Auto-downgraded by Gate 3: unanchored holiday, quarter, or vague timeframe cannot be confirmed as a fixed deadline without a calendar date.";
+
+const UNANCHORED_DEADLINE_PATTERN =
+  /^(?:(?:before|by|around|after)\s+(?:holi|diwali|deepavali|eid|christmas|new\s+year(?:'s)?|thanksgiving|black\s+friday|cyber\s+monday|navratri|pongal|onam|easter)|(?:holi|diwali|deepavali|eid|christmas|navratri)\s+se\s+pehle|q[1-4](?:\s+\d{4})?(?:\s+launch)?|(?:next|this)\s+(?:week|month|quarter)|later|someday|eventually|asap|soon|quickly|urgent|urgently|right away|as soon as possible|jaldi|fatafat)$/i;
+
+function isUnanchoredVagueDeadline(value: string): boolean {
+  const normalized = value
+    .trim()
+    .replace(/^(?:target\s+launch(?:\s+date)?|launch|deadline)\s*(?:is|:)?\s*/i, "")
+    .replace(/[.!?]+$/g, "")
+    .trim();
+  return UNANCHORED_DEADLINE_PATTERN.test(normalized);
+}
+
 const VAGUE_OR_EMPTY_BRIEF_VALUES = new Set<string>([
   "",
   "tbd",
@@ -315,6 +330,46 @@ function quoteOnlyExistsInInjectionSentences(
   return false;
 }
 
+function findNonConfirmedSubQuoteAcrossTurns(
+  quote: string,
+  preferredTurnNumber: number,
+  turns: readonly EvidenceTurn[],
+): ReturnType<typeof findQuoteAcrossTurns> {
+  // Handle compound or annotated non-confirmed quotes like:
+  // `"1-page landing page" vs "full e-commerce"`, `"A ... B"`, `"1-page landing page (Turn 1)"`, `"simple, cheap, fast"`
+  const candidates: string[] = [];
+  const strippedAnnotation = quote
+    .replace(/\s*\((?:turn\s*\d+|superseded|phase\s*\d+|earlier)[^)]*\)\s*$/i, "")
+    .trim();
+  if (strippedAnnotation.length >= 3 && strippedAnnotation !== quote) {
+    candidates.push(strippedAnnotation);
+  }
+  const quotedChunks = quote.match(/["“]([^"”]{3,})["”]/g);
+  if (quotedChunks) {
+    for (const chunk of quotedChunks) {
+      candidates.push(chunk.replace(/^["“]|["”]$/g, "").trim());
+    }
+  }
+  const splitChunks = strippedAnnotation
+    .split(/\s*(?:\.\.\.|…|\bvs\.?\b|\bversus\b|\||\s\/\s|;\s*|,\s+)\s*/i)
+    .map((part) => part.replace(/^["“']+|["”']+$/g, "").trim())
+    .filter((part) => part.length >= 3);
+  candidates.push(...splitChunks);
+
+  for (const candidate of candidates) {
+    const subMatch = findQuoteAcrossTurns(
+      candidate,
+      preferredTurnNumber,
+      null,
+      turns,
+    );
+    if (subMatch) {
+      return subMatch;
+    }
+  }
+  return null;
+}
+
 /**
  * Gate 3 (VERITYGATE): Deterministic citation, non-fabrication, and
  * prompt-injection containment verifier. Runs in pure TypeScript before any
@@ -361,10 +416,16 @@ export function verifyExtractionAgainstSource(
     }
 
     const quote = item.sourceQuote?.trim() ?? "";
-    const match =
+    const directMatch =
       quote.length > 0
         ? findQuoteAcrossTurns(quote, item.turnNumber, item.startOffset, turns)
         : null;
+    // Never relax matching for "confirmed" items — only recover verbatim sub-anchors on non-confirmed items
+    const match =
+      directMatch ??
+      (item.status !== "confirmed" && quote.length > 0
+        ? findNonConfirmedSubQuoteAcrossTurns(quote, item.turnNumber, turns)
+        : null);
 
     // Rule 3: Injection Containment — reject any quote overlapping an injection directive
     const quoteSelfFlagged =
@@ -411,6 +472,32 @@ export function verifyExtractionAgainstSource(
 
     // Rule 1: Exact Verbatim Substring & Offset Verification
     if (match) {
+      // Never allow an unanchored holiday/quarter/vague timeframe (e.g., "before Holi", "Q1", "ASAP")
+      // to pass Gate 3 as a confirmed fixed deadline.
+      if (
+        item.status === "confirmed" &&
+        item.category === "timeline" &&
+        isUnanchoredVagueDeadline(match.verbatimQuote)
+      ) {
+        downgradedItemIds.push(item.id);
+        return {
+          ...item,
+          status: "unclear",
+          turnNumber: match.turnNumber,
+          sourceQuote: match.verbatimQuote,
+          startOffset: match.startOffset,
+          endOffset: match.endOffset,
+          verifiedExactMatch: true,
+          entailmentVerdict: "partially_supported",
+          debtTier: 1,
+          earsCriterion: null,
+          riskReason: appendRiskReason(
+            item.riskReason,
+            UNANCHORED_DEADLINE_DOWNGRADE_REASON,
+          ),
+        };
+      }
+
       return {
         ...item,
         turnNumber: match.turnNumber,
@@ -436,9 +523,11 @@ export function verifyExtractionAgainstSource(
       };
     }
 
-    // Non-confirmed items ("unclear", "excluded", "conflict", "unverified") without verbatim match
+    // Non-confirmed items ("unclear", "excluded", "conflict", "unverified") without any verbatim match:
+    // Strip ungrounded/paraphrased quote so every displayed quote has exact verified offsets.
     return {
       ...item,
+      sourceQuote: null,
       startOffset: null,
       endOffset: null,
       verifiedExactMatch: false,
@@ -482,13 +571,29 @@ function hasConfirmedCategory(
   );
 }
 
+const BRIEF_LABEL_PREFIX_PATTERN =
+  /^(?:scope|target\s+launch(?:\s+date)?|content\s+owner|content\s*(?:&|and)\s*assets?(?:\s+owner)?|done\s+means|definition\s+of\s+done|visual\s+style|design\s+direction|budget(?:\s+range)?|booking\s+workflow)\s*:\s*/i;
+
+/**
+ * Strips leading structural Quick-Reply/form prefixes (e.g. "Scope:", "Target launch:",
+ * "Content owner:", "Done means:", "Visual style:", "Budget:") from DraftBrief values
+ * while keeping verbatim EvidenceItem.sourceQuote fields untouched.
+ */
+export function stripBriefLabelPrefix(value: string): string {
+  let cleaned = value.trim();
+  while (BRIEF_LABEL_PREFIX_PATTERN.test(cleaned)) {
+    cleaned = cleaned.replace(BRIEF_LABEL_PREFIX_PATTERN, "").trim();
+  }
+  return cleaned;
+}
+
 function lockBriefField(
   rawValue: string,
   verifiedItems: readonly EvidenceItem[],
   backingCategories: readonly ItemCategory[],
 ): string {
-  const trimmed = rawValue.trim();
-  if (isBlankOrVagueSentinel(trimmed)) {
+  const cleaned = stripBriefLabelPrefix(rawValue);
+  if (isBlankOrVagueSentinel(cleaned)) {
     return TO_BE_CONFIRMED;
   }
 
@@ -496,7 +601,26 @@ function lockBriefField(
     return TO_BE_CONFIRMED;
   }
 
-  return trimmed;
+  return cleaned;
+}
+
+const DELIVERABLE_EXPLICIT_SIZE_PATTERN =
+  /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*[- ]?\s*(?:core\s+|main\s+|static\s+|marketing\s+|landing\s+)?(?:pages?|screens?|views?|modules?|sections?|seconds?|sec|minutes?|min|slides?|videos?|reels?|deliverables?|assets?)\b/i;
+
+function hasConfirmedScopeBacking(
+  verifiedItems: readonly EvidenceItem[],
+): boolean {
+  if (hasConfirmedCategory(verifiedItems, ["scope"])) {
+    return true;
+  }
+  return verifiedItems.some(
+    (item) =>
+      item.status === "confirmed" &&
+      item.verifiedExactMatch &&
+      item.category === "deliverable" &&
+      item.sourceQuote !== null &&
+      DELIVERABLE_EXPLICIT_SIZE_PATTERN.test(item.sourceQuote),
+  );
 }
 
 /**
@@ -518,7 +642,7 @@ export function sanitizeDraftBrief(
     ? Array.from(
         new Set(
           brief.confirmedConstraints
-            .map((entry) => entry.trim())
+            .map((entry) => stripBriefLabelPrefix(entry))
             .filter((entry) => !isBlankOrVagueSentinel(entry)),
         ),
       )
@@ -534,6 +658,20 @@ export function sanitizeDraftBrief(
       )
     : [];
 
+  const cleanedScopeSize = stripBriefLabelPrefix(brief.pageOrScopeSize);
+  const pageOrScopeSize =
+    !isBlankOrVagueSentinel(cleanedScopeSize) &&
+    hasConfirmedScopeBacking(verifiedItems)
+      ? cleanedScopeSize
+      : TO_BE_CONFIRMED;
+
+  const rawTargetDeadline = lockBriefField(brief.targetDeadline, verifiedItems, [
+    "timeline",
+  ]);
+  const targetDeadline = isUnanchoredVagueDeadline(rawTargetDeadline)
+    ? TO_BE_CONFIRMED
+    : rawTargetDeadline;
+
   return {
     projectType: lockBriefField(brief.projectType, verifiedItems, [
       "deliverable",
@@ -544,12 +682,8 @@ export function sanitizeDraftBrief(
       "feature",
       "scope",
     ]),
-    targetDeadline: lockBriefField(brief.targetDeadline, verifiedItems, [
-      "timeline",
-    ]),
-    pageOrScopeSize: lockBriefField(brief.pageOrScopeSize, verifiedItems, [
-      "scope",
-    ]),
+    targetDeadline,
+    pageOrScopeSize,
     contentOwner: lockBriefField(brief.contentOwner, verifiedItems, [
       "responsibility",
     ]),

@@ -3,9 +3,11 @@
 import { useCallback, useSyncExternalStore } from "react";
 import {
   BriefAnalysisResponseSchema,
+  ClientQuestionSchema,
   DecisionDebtSchema,
   EvidenceItemSchema,
   type BriefAnalysisResponse,
+  type ClientQuestion,
   type DecisionDebt,
   type EvidenceItem,
 } from "@/types/brief";
@@ -14,12 +16,19 @@ import type { PendingFieldConflicts } from "@/lib/briefEditSync";
 
 export const BRIEFREADY_STORAGE_KEY = "briefready_session_v1" as const;
 
+export interface PersistedQuestionHistoryEntry {
+  turnNumber: number;
+  questions: ClientQuestion[];
+}
+
 export interface BriefSessionState {
   message: string;
   maskPii: boolean;
   analysis: BriefAnalysisResponse | null;
   previousDecisionDebt: DecisionDebt | null;
   previousItems: EvidenceItem[];
+  previousQuestions: ClientQuestion[];
+  questionHistory: PersistedQuestionHistoryEntry[];
   humanEditedIds: string[];
   editedBriefFields: string[];
   manuallyConfirmedFields: string[];
@@ -32,6 +41,8 @@ export const EMPTY_BRIEF_SESSION: BriefSessionState = {
   analysis: null,
   previousDecisionDebt: null,
   previousItems: [],
+  previousQuestions: [],
+  questionHistory: [],
   humanEditedIds: [],
   editedBriefFields: [],
   manuallyConfirmedFields: [],
@@ -61,6 +72,34 @@ function parsePersistedSession(raw: string): BriefSessionState {
         .filter((res) => res.success)
         .map((res) => res.data)
     : [];
+  const validPreviousQuestions = Array.isArray(parsed.previousQuestions)
+    ? parsed.previousQuestions
+        .map((q) => ClientQuestionSchema.safeParse(q))
+        .filter((res) => res.success)
+        .map((res) => res.data)
+        .slice(0, 5)
+    : [];
+  const validQuestionHistory: PersistedQuestionHistoryEntry[] = Array.isArray(
+    parsed.questionHistory,
+  )
+    ? parsed.questionHistory
+        .filter(
+          (entry): entry is PersistedQuestionHistoryEntry =>
+            typeof entry === "object" &&
+            entry !== null &&
+            typeof entry.turnNumber === "number" &&
+            Array.isArray(entry.questions),
+        )
+        .map((entry) => ({
+          turnNumber: entry.turnNumber,
+          questions: entry.questions
+            .map((q) => ClientQuestionSchema.safeParse(q))
+            .filter((res) => res.success)
+            .map((res) => res.data)
+            .slice(0, 5),
+        }))
+        .filter((entry) => entry.questions.length > 0)
+    : [];
 
   return {
     message: typeof parsed.message === "string" ? parsed.message : "",
@@ -70,6 +109,8 @@ function parsePersistedSession(raw: string): BriefSessionState {
       ? validPreviousDebt.data
       : null,
     previousItems: validPreviousItems,
+    previousQuestions: validPreviousQuestions,
+    questionHistory: validQuestionHistory,
     humanEditedIds: Array.isArray(parsed.humanEditedIds)
       ? parsed.humanEditedIds.filter(
           (id): id is string => typeof id === "string",

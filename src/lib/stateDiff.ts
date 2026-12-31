@@ -159,8 +159,13 @@ function scorePair(
     return 60 + Math.round(Math.max(titleOverlap, fullOverlap) * 25);
   }
 
-  // 4. Cross-category strong topic match (e.g., Payment: missing [feature] -> excluded [scope])
-  if (!sameCategory && (titleOverlap >= 0.45 || (sharedTitleTokens >= 1 && fullOverlap >= 0.3))) {
+  // 4. Cross-category strong topic match ONLY on real status transitions (e.g., Payment: missing [feature] -> excluded [scope])
+  //    Never cross-match two already-confirmed items of different categories (prevents pairing "timeline adjusted" scope with a timeline date!)
+  if (
+    !sameCategory &&
+    prev.status !== curr.status &&
+    (titleOverlap >= 0.45 || (sharedTitleTokens >= 1 && fullOverlap >= 0.3))
+  ) {
     return 50 + Math.round(Math.max(titleOverlap, fullOverlap) * 20);
   }
 
@@ -262,6 +267,7 @@ export function computeStateTransitions(
     } else if (
       prev.status === "confirmed" &&
       curr.status === "confirmed" &&
+      prev.category === curr.category &&
       curr.turnNumber > prev.turnNumber
     ) {
       const prevVal = normalizeTitle(prev.sourceQuote ?? prev.summary);

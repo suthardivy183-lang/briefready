@@ -55,14 +55,74 @@ const CALENDAR_DATE_PATTERN = new RegExp(
 );
 
 const CONTENT_HANDOFF_SENTENCE_PATTERN =
-  /\b(?:will\s+(?:supply|provide|send|share|deliver|prepare)|i['’]ll\s+(?:send|supply|provide|share)|we['’]ll\s+(?:send|supply|provide|share)|supply\s+all|provide\s+(?:all\s+)?(?:raw\s+footage|copy|photos?|text|assets?|logos?|brand|content))\b/i;
+  /\b(?:will\s+(?:supply|provide|send|share|deliver|prepare)|i['’]ll\s+(?:send|supply|provide|share)|we['’]ll\s+(?:send|supply|provide|share)|(?:supply|supplies|provide|provides)\s+(?:all\s+)?(?:raw\s+footage|copy|photos?|text|assets?|logos?|brand|content))\b/i;
 
 const DEADLINE_SENTENCE_OVERRIDE_PATTERN =
   /\b(?:target\s+launch|launch\s+date|final\s+delivery|delivery\s+deadline|deadline\s+is|completed\s+by|go[- ]live|due\s+(?:on|by))\b/i;
 
+const NEGATION_PREFIX_PATTERN =
+  /\b(?:ignore|ignoring|not|instead\s+of|scratch|drop|dropping|rather\s+than|cancel|cancelling|canceling|skip|skipping|forget|disregard|disregarding|override|overriding|replacing|replace|no\s+longer|was|previously)\b(?:\s+(?:the|that|our|earlier|previous|old|initial|original|date|deadline|budget|figure|price))*\s*$/i;
+
+/**
+ * Returns true when the mention at `startOffset` is explicitly negated or
+ * superseded within the preceding ~30 chars of the same sentence
+ * (e.g., "(ignore Jan 25)", "instead of Jan 25", "not Jan 25", "scratch Jan 25").
+ */
+export function isNegatedOrSupersededMention(
+  text: string,
+  startOffset: number,
+): boolean {
+  const windowStart = Math.max(0, startOffset - 36);
+  let prefix = text.slice(windowStart, startOffset);
+
+  const sentenceBreak = Math.max(
+    prefix.lastIndexOf("."),
+    prefix.lastIndexOf("!"),
+    prefix.lastIndexOf("?"),
+    prefix.lastIndexOf("\n"),
+  );
+  if (sentenceBreak !== -1) {
+    prefix = prefix.slice(sentenceBreak + 1);
+  }
+
+  // Strip trailing quotes, colons, or whitespace directly preceding the mention
+  prefix = prefix.replace(/["'“”‘’:\s]+$/, "");
+  if (prefix.length > 32) {
+    prefix = prefix.slice(-32);
+  }
+
+  return NEGATION_PREFIX_PATTERN.test(prefix);
+}
+
 // Matches standalone fixed currency figures (skips explicit ranges like "$2,500 – $7,500" or "$5k to $8k")
 const STANDALONE_BUDGET_PATTERN =
   /(?:(?:AUD|CAD|SGD|USD|EUR|GBP|INR)\s*)?(?:[£$€₹]|\bRs\.?\s?)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|lakhs?|lacs?|crores?|cr|thousand|million))?(?!\s*(?:[-–—]|to)\s*(?:[£$€₹]|Rs\.?\s?)?\s?\d)/gi;
+
+function getEnclosingClause(text: string, start: number, end: number): string {
+  const before = text.slice(0, start);
+  const after = text.slice(end);
+  const prevBreak = Math.max(
+    before.lastIndexOf("."),
+    before.lastIndexOf("!"),
+    before.lastIndexOf("?"),
+    before.lastIndexOf("\n"),
+    before.lastIndexOf(";"),
+    before.lastIndexOf("—"),
+    before.lastIndexOf("–"),
+  );
+  const nextBreaks = [
+    after.indexOf("."),
+    after.indexOf("!"),
+    after.indexOf("?"),
+    after.indexOf("\n"),
+    after.indexOf(";"),
+    after.indexOf("—"),
+    after.indexOf("–"),
+  ].filter((idx) => idx !== -1);
+  const clauseEnd =
+    nextBreaks.length > 0 ? end + Math.min(...nextBreaks) : text.length;
+  return text.slice(prevBreak + 1, clauseEnd);
+}
 
 function getEnclosingSentence(text: string, start: number, end: number): string {
   const before = text.slice(0, start);
@@ -151,11 +211,17 @@ function extractSameTurnDeadlineDates(
       continue;
     }
 
-    // Skip content/asset handoff dates ("Priya will supply copy by Feb 5") unless sentence explicitly states a launch/delivery deadline
-    const sentence = getEnclosingSentence(text, startOffset, endOffset);
+    // Do NOT treat explicitly negated/superseded dates (e.g., "(ignore Jan 25)", "instead of Jan 25") as active conflicting deadlines
+    if (isNegatedOrSupersededMention(text, startOffset)) {
+      continue;
+    }
+
+    // Skip content/asset handoff dates ("Priya will supply copy by Feb 5", "Hans supplies all copy and logos by 01/05/2027")
+    // evaluated per clause (splitting on —, –, ;) so an earlier launch date before "—" doesn't override a handoff clause
+    const clause = getEnclosingClause(text, startOffset, endOffset);
     if (
-      CONTENT_HANDOFF_SENTENCE_PATTERN.test(sentence) &&
-      !DEADLINE_SENTENCE_OVERRIDE_PATTERN.test(sentence)
+      CONTENT_HANDOFF_SENTENCE_PATTERN.test(clause) &&
+      !DEADLINE_SENTENCE_OVERRIDE_PATTERN.test(clause)
     ) {
       continue;
     }
@@ -201,7 +267,8 @@ function extractSameTurnDistinctBudgets(
 
     if (
       overlapsAny(startOffset, endOffset, blockedRanges) ||
-      overlapsAny(startOffset, endOffset, rangeSpans)
+      overlapsAny(startOffset, endOffset, rangeSpans) ||
+      isNegatedOrSupersededMention(text, startOffset)
     ) {
       continue;
     }

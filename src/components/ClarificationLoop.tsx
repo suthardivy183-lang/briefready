@@ -53,7 +53,12 @@ export function ClarificationLoop({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const showClinicSimulator = turns.length === 1 && isClinicPresetActive(turns);
-  const canSubmit = replyDraft.trim().length >= 10 && !isSubmitting;
+  const trimmedReply = replyDraft.trim();
+  const hasShorthandCode = /\b(?:Q)?[1-5]\s*[-.)]?\s*[A-D]\b/i.test(
+    trimmedReply,
+  );
+  const canSubmit =
+    (trimmedReply.length >= 10 || hasShorthandCode) && !isSubmitting;
 
   const handleCopyShareableLink = async () => {
     if (questions.length === 0 || typeof window === "undefined") return;
@@ -161,7 +166,7 @@ export function ClarificationLoop({
               rows={3}
               value={replyDraft}
               onChange={(event) => onReplyDraftChange(event.target.value)}
-              placeholder="Paste what the client replied (WhatsApp, email, etc.)..."
+              placeholder="Paste what the client replied (e.g., 1B, 4B, 5C or WhatsApp/email text)..."
               className="w-full resize-y rounded-xl border border-border-subtle bg-canvas px-4 py-2.5 text-xs leading-relaxed text-ink-primary placeholder:text-ink-muted/80 focus:border-slate-400 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-slate-900/10"
             />
           </div>

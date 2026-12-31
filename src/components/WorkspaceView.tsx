@@ -257,7 +257,7 @@ export function WorkspaceView({
   return (
     <div className="workspace-backdrop flex min-h-screen flex-col">
       {/* Editorial Glassmorphic Top Audit Bar */}
-      <header className="editorial-topbar">
+      <header className="editorial-topbar sticky top-0 z-40 border-b border-border-subtle bg-[#faf9f5]/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <BrandMark />
@@ -418,23 +418,21 @@ export function WorkspaceView({
 
       <main className="mx-auto w-full max-w-[1380px] flex-1 px-4 py-6 sm:px-6 lg:py-7">
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-7">
-          {/* Left Pane (5 cols): Client's Original Message */}
-          <div className="lg:col-span-5">
-            <SourceMessagePane
-              turns={analysis.turns}
-              items={analysis.items}
-              lintSmells={analysis.lintSmells}
-              injectionAttemptDetected={
-                analysis.auditMetrics.injectionAttemptDetected
-              }
-              activeItemId={activeItemId}
-              hoveredItemId={hoveredItemId}
-              syncOrigin={syncOrigin}
-              scrollSignal={scrollSignal}
-              onSelectItemFromSource={handleSelectItemFromSource}
-              onJumpToClarificationLoop={handleJumpToClarificationLoop}
-            />
-          </div>
+          {/* Left Pane (5 cols): Sticky Client Transcript */}
+          <SourceMessagePane
+            turns={analysis.turns}
+            items={analysis.items}
+            lintSmells={analysis.lintSmells}
+            injectionAttemptDetected={
+              analysis.auditMetrics.injectionAttemptDetected
+            }
+            activeItemId={activeItemId}
+            hoveredItemId={hoveredItemId}
+            syncOrigin={syncOrigin}
+            scrollSignal={scrollSignal}
+            onSelectItemFromSource={handleSelectItemFromSource}
+            onJumpToClarificationLoop={handleJumpToClarificationLoop}
+          />
 
           {/* Right Pane (7 cols): Natural 1-2-3 Freelancer Tabs */}
           <section className="space-y-5 lg:col-span-7">
@@ -479,17 +477,29 @@ export function WorkspaceView({
                 </span>
                 <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Review</span>
-                <span
-                  className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
-                    activeTab === "ledger"
-                      ? "bg-white/15 text-white"
-                      : "bg-surface-subtle text-ink-muted"
-                  }`}
-                >
-                  {needsAttentionCount > 0
-                    ? needsAttentionCount
-                    : analysis.items.length}
-                </span>
+                {needsAttentionCount > 0 ? (
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                      activeTab === "ledger"
+                        ? "bg-white/15 text-white"
+                        : "bg-surface-subtle text-ink-muted"
+                    }`}
+                  >
+                    {needsAttentionCount}
+                  </span>
+                ) : (
+                  <span
+                    aria-label="All clear"
+                    title="All clear"
+                    className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                      activeTab === "ledger"
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "border border-confirmed-border bg-confirmed-bg text-confirmed-text"
+                    }`}
+                  >
+                    ✓
+                  </span>
+                )}
               </button>
 
               <button
