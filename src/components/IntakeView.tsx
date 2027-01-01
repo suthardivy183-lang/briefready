@@ -556,6 +556,48 @@ export function IntakeView({
                   confirmed facts from what&apos;s still missing.
                 </p>
               </StaggerItem>
+
+              {/* Minimal 3-Line Swiss Proof Points */}
+              <StaggerItem y={10}>
+                <dl className="mt-7 max-w-md divide-y divide-border-subtle/80 border-y border-border-subtle/80 text-xs">
+                  <div className="flex items-baseline gap-3 py-2.5">
+                    <dt className="shrink-0 font-mono text-[10.5px] font-semibold text-confirmed-text">
+                      01
+                    </dt>
+                    <dd className="text-ink-secondary">
+                      <strong className="font-semibold text-ink-primary">
+                        Verbatim quotes
+                      </strong>{" "}
+                      anchored to exact character offsets
+                    </dd>
+                  </div>
+                  <div className="flex items-baseline gap-3 py-2.5">
+                    <dt className="shrink-0 font-mono text-[10.5px] font-semibold text-unclear-text">
+                      02
+                    </dt>
+                    <dd className="text-ink-secondary">
+                      <strong className="font-semibold text-ink-primary">
+                        Decision Debt
+                      </strong>{" "}
+                      flags blockers before you quote
+                    </dd>
+                  </div>
+                  <div className="flex items-baseline gap-3 py-2.5">
+                    <dt className="shrink-0 font-mono text-[10.5px] font-semibold text-missing-accent">
+                      03
+                    </dt>
+                    <dd className="text-ink-secondary">
+                      <strong className="font-semibold text-ink-primary">
+                        Zero fabrication
+                      </strong>{" "}
+                      — unstated details stay{" "}
+                      <span className="font-mono text-[11px] text-missing-accent">
+                        To be confirmed
+                      </span>
+                    </dd>
+                  </div>
+                </dl>
+              </StaggerItem>
             </div>
           </StaggerList>
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -270,6 +271,11 @@ export function ClientMicroCardModal({
   const [isListening, setIsListening] = useState(false);
 
   const prefersReducedMotion = useReducedMotion();
+  const isClient = useSyncExternalStore(
+    subscribeNoop,
+    () => true,
+    () => false,
+  );
   const speechSupported = useSyncExternalStore(
     subscribeNoop,
     getSpeechSupportedSnapshot,
@@ -496,7 +502,11 @@ export function ClientMicroCardModal({
     onClose();
   };
 
-  return (
+  if (!isClient) {
+    return null;
+  }
+
+  return createPortal(
     <AnimatePresence>
       {shouldRender && currentQuestion && tierMeta ? (
         <motion.div
@@ -505,7 +515,7 @@ export function ClientMicroCardModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: prefersReducedMotion ? 0.01 : 0.2, ease: EDITORIAL_EASE }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F1115]/48 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0F1115]/48 p-4 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
           aria-label="Client Quick-Reply Micro-Card Preview"
@@ -529,7 +539,7 @@ export function ClientMicroCardModal({
               y: prefersReducedMotion ? 0 : 12,
             }}
             transition={prefersReducedMotion ? { duration: 0.01 } : EDITORIAL_SPRING}
-            className="relative isolate w-full max-w-md overflow-hidden rounded-3xl border border-white/65 bg-white/92 shadow-[0_2px_6px_rgba(20,21,23,0.1),0_32px_72px_-20px_rgba(12,14,18,0.48),inset_0_1px_1.5px_rgba(255,255,255,0.98)] backdrop-blur-2xl focus:outline-none"
+            className="relative isolate max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/65 bg-white/92 shadow-[0_2px_6px_rgba(20,21,23,0.1),0_32px_72px_-20px_rgba(12,14,18,0.48),inset_0_1px_1.5px_rgba(255,255,255,0.98)] backdrop-blur-2xl focus:outline-none"
             onClick={(event) => event.stopPropagation()}
           >
             {/* Top Apple-Tahoe Specular White Caustic Rim */}
@@ -844,6 +854,7 @@ export function ClientMicroCardModal({
           </motion.div>
         </motion.div>
       ) : null}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

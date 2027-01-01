@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/cn";
+import { copyToClipboard } from "@/lib/copyToClipboard";
 import { useToast } from "@/hooks/useToast";
 import {
   generateClientQuestionsMessage,
@@ -210,12 +211,12 @@ export function QuestionsTab({
   };
 
   const handleCopyClientMessage = async () => {
-    try {
-      await navigator.clipboard.writeText(activeMessagePreview);
-      showToast("Copied to clipboard!");
-    } catch {
-      showToast("Clipboard unavailable in this browser context.");
-    }
+    const copied = await copyToClipboard(activeMessagePreview);
+    showToast(
+      copied
+        ? "Copied to clipboard!"
+        : "Select the text above to copy your message.",
+    );
   };
 
   const handleToggleQuickAnswer = (

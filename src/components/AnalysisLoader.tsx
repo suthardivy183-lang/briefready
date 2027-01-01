@@ -53,12 +53,15 @@ export function AnalysisLoader({
       setActiveIndex((prev) =>
         prev < LOADER_STEPS.length - 1 ? prev + 1 : prev,
       );
-    }, 750);
+    }, 1350);
 
     return () => clearInterval(interval);
   }, []);
 
-  const progressPct = Math.round(((activeIndex + 1) / LOADER_STEPS.length) * 100);
+  const progressPct = Math.min(
+    92,
+    Math.round(((activeIndex + 1) / LOADER_STEPS.length) * 92),
+  );
   const activeStep = LOADER_STEPS[activeIndex] ?? LOADER_STEPS[0];
 
   return (

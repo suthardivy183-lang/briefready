@@ -25,6 +25,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import type { PendingFieldConflicts } from "@/lib/briefEditSync";
 import { cn } from "@/lib/cn";
+import { copyToClipboard } from "@/lib/copyToClipboard";
 import { useToast } from "@/hooks/useToast";
 import {
   computeScopeFingerprint,
@@ -420,12 +421,12 @@ export function DraftBriefTab({
       decisionDebt,
       mode: specMode,
     });
-    try {
-      await navigator.clipboard.writeText(plain);
-      showToast("Copied plain text brief to clipboard!");
-    } catch {
-      showToast("Clipboard unavailable in this browser context.");
-    }
+    const copied = await copyToClipboard(plain);
+    showToast(
+      copied
+        ? "Copied plain text brief to clipboard!"
+        : "Clipboard unavailable in this browser context.",
+    );
   };
 
   const handleCopyMarkdown = async () => {
@@ -436,12 +437,12 @@ export function DraftBriefTab({
       decisionDebt,
       mode: specMode,
     });
-    try {
-      await navigator.clipboard.writeText(markdown);
-      showToast("Copied Markdown brief to clipboard!");
-    } catch {
-      showToast("Clipboard unavailable in this browser context.");
-    }
+    const copied = await copyToClipboard(markdown);
+    showToast(
+      copied
+        ? "Copied Markdown brief to clipboard!"
+        : "Clipboard unavailable in this browser context.",
+    );
   };
 
   const handleDownloadMarkdown = () => {
