@@ -16,7 +16,6 @@ import {
   PenLine,
   Plus,
   Printer,
-  QrCode,
   Quote,
   ShieldAlert,
   ShieldCheck,
@@ -28,7 +27,6 @@ import type { PendingFieldConflicts } from "@/lib/briefEditSync";
 import { cn } from "@/lib/cn";
 import { useToast } from "@/hooks/useToast";
 import {
-  buildShareableBriefUrl,
   computeScopeFingerprint,
   normalizeBriefSignOffPayload,
 } from "@/lib/briefSignOffLink";
@@ -45,7 +43,6 @@ import {
   type DraftBrief,
   type EvidenceItem,
 } from "@/types/brief";
-import { QrShareModal } from "@/components/QrShareModal";
 import { ToastBanner } from "@/components/ToastBanner";
 import {
   AnimatedDisclosure,
@@ -148,8 +145,6 @@ export function DraftBriefTab({
     null,
   );
   const [checklistDraft, setChecklistDraft] = useState("");
-  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
-  const [signOffUrl, setSignOffUrl] = useState("");
 
   const { toastMessage, showToast } = useToast();
 
@@ -478,25 +473,6 @@ export function DraftBriefTab({
     window.print();
   };
 
-  const handleOpenSignOffModal = () => {
-    const origin =
-      typeof window !== "undefined"
-        ? window.location.origin
-        : "https://briefready.app";
-    const url = buildShareableBriefUrl(
-      origin,
-      {
-        draftBrief,
-        items,
-        checklist,
-        decisionDebt,
-      },
-      { maxUrlLength: 2250 },
-    );
-    setSignOffUrl(url);
-    setIsQrModalOpen(true);
-  };
-
   const ReadinessIcon = readinessSummary.icon;
 
   const renderChecklistRow = (item: ChecklistItem) => {
@@ -647,15 +623,6 @@ export function DraftBriefTab({
     <div className="space-y-5">
       <ToastBanner message={toastMessage} />
 
-      <QrShareModal
-        open={isQrModalOpen}
-        onClose={() => setIsQrModalOpen(false)}
-        url={signOffUrl}
-        title="Verified Brief Sign-Off Link"
-        subtitle="Share or scan so your client can review confirmed scope, exclusions, and copy a timestamped approval receipt."
-        badgeText="Zero-DB Scope Sign-Off · #b= Hash"
-      />
-
       {/* Print-only Swiss Contract Dossier Masthead */}
       <div className="hidden items-end justify-between border-b-2 border-[#141517] pb-3 print:flex">
         <div>
@@ -748,19 +715,18 @@ export function DraftBriefTab({
             </div>
           </div>
 
-          {/* Archival Human Review Ribbon */}
+          {/* Human Review Ribbon */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle/80 bg-white/75 px-4 py-2 text-[11px] text-ink-secondary backdrop-blur-md sm:px-5">
             <span className="no-print inline-flex items-center gap-1.5 font-medium">
               <Sparkles
                 className="h-3 w-3 shrink-0 text-ink-muted"
                 aria-hidden="true"
               />
-              Draft — Review and edit before sharing with your client.
+              Draft — Review before sharing.
             </span>
             <span className="font-mono text-[10px] text-ink-muted">
-              {scalarFieldStats.confirmedCount}/{BRIEF_FIELDS.length} fields
-              populated · {scalarFieldStats.tbcCount} TBC · Scope{" "}
-              {scopeFingerprint}
+              {scalarFieldStats.confirmedCount}/{BRIEF_FIELDS.length} confirmed
+              · {scalarFieldStats.tbcCount} TBC
             </span>
           </div>
         </SpotlightCard>
@@ -790,20 +756,12 @@ export function DraftBriefTab({
                     <span>{tier.tierLabel}</span>
                     <span className="opacity-70">{tier.weightLabel}</span>
                   </span>
-                  <span className="font-mono text-[10px] uppercase tracking-wider text-ink-muted">
-                    {tier.count === 0 ? "Clear" : "Open"}
-                  </span>
                 </div>
 
-                <div className="mt-3 flex items-baseline justify-between gap-2">
-                  <div>
-                    <h3 className="text-xs font-semibold text-ink-primary">
-                      {tier.title}
-                    </h3>
-                    <p className="mt-0.5 text-[11px] text-ink-muted">
-                      {tier.subtitle}
-                    </p>
-                  </div>
+                <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-ink-primary">
+                    {tier.title}
+                  </h3>
                   <NumberTicker
                     value={tier.count}
                     className={cn(
@@ -864,14 +822,6 @@ export function DraftBriefTab({
           />
 
           <div className="flex flex-wrap items-center gap-2">
-            <LiquidGlassButton
-              variant="emerald"
-              size="sm"
-              iconLeft={<QrCode className="h-3.5 w-3.5" />}
-              onClick={handleOpenSignOffModal}
-            >
-              Client Sign-Off Link &amp; QR
-            </LiquidGlassButton>
             <LiquidGlassButton
               variant="glass"
               size="sm"
@@ -960,19 +910,10 @@ export function DraftBriefTab({
           accent="neutral"
           className="print-card"
         >
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle bg-gradient-to-b from-canvas/90 to-canvas/55 px-5 py-4 sm:px-6">
-            <div>
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-ink-muted">
-                Archival Scope Dossier · Human-Editable Contract Sheet
-              </p>
-              <h3 className="mt-1 font-serif text-2xl leading-tight text-ink-primary sm:text-[26px]">
-                Project Scope Brief
-              </h3>
-            </div>
-            <span className="no-print inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-white/85 px-2.5 py-1 font-mono text-[10.5px] text-ink-muted shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
-              <PenLine className="h-3 w-3" aria-hidden="true" />
-              Click any row to edit
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-gradient-to-b from-canvas/90 to-canvas/55 px-5 py-4 sm:px-6">
+            <h3 className="font-serif text-2xl leading-tight text-ink-primary sm:text-[26px]">
+              Project Scope Brief
+            </h3>
           </div>
 
           <div className="divide-y divide-border-subtle/80">
@@ -1067,9 +1008,7 @@ export function DraftBriefTab({
                           />
                         )}
                         <p className="font-mono text-[10px] text-ink-muted">
-                          {field.multiline
-                            ? "Click outside or press ⌘↵ to save · Leave empty to restore [ To be confirmed ]"
-                            : "Press Enter or click outside to save · Leave empty to restore [ To be confirmed ]"}
+                          {field.multiline ? "⌘↵ to save" : "Enter to save"}
                         </p>
                       </div>
                     ) : (
@@ -1169,15 +1108,9 @@ export function DraftBriefTab({
               <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border-subtle bg-canvas text-ink-secondary">
                 <ListChecks className="h-4 w-4" aria-hidden="true" />
               </span>
-              <div>
-                <h3 className="font-serif text-xl leading-none text-ink-primary">
-                  Deliverables Checklist
-                </h3>
-                <p className="no-print mt-0.5 text-[11px] text-ink-muted">
-                  Click any deliverable to edit · Confirmed items stay locked to
-                  evidence
-                </p>
-              </div>
+              <h3 className="font-serif text-xl leading-none text-ink-primary">
+                Deliverables Checklist
+              </h3>
             </div>
             <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-canvas/85 px-2.5 py-1 font-mono text-[11px] font-medium text-ink-secondary">
               <NumberTicker value={completedTaskCount} />
@@ -1195,8 +1128,7 @@ export function DraftBriefTab({
             </div>
             {confirmedTasks.length === 0 ? (
               <p className="rounded-xl border border-dashed border-border-subtle bg-canvas/50 px-3.5 py-3 text-xs text-ink-muted">
-                No confirmed deliverables yet. Add one below or clarify scope
-                with the client.
+                No confirmed deliverables yet.
               </p>
             ) : (
               <ul className="space-y-2">
@@ -1259,14 +1191,9 @@ export function DraftBriefTab({
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-excluded-border bg-white/85 text-excluded-text shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
                     <Ban className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
-                  <div>
-                    <h3 className="text-sm font-semibold text-excluded-text">
-                      Out of Scope
-                    </h3>
-                    <p className="font-mono text-[10px] text-indigo-700/75">
-                      Scope-creep boundary shield
-                    </p>
-                  </div>
+                  <h3 className="text-sm font-semibold text-excluded-text">
+                    Out of Scope
+                  </h3>
                 </div>
                 <span className="rounded-full border border-excluded-border bg-white/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-excluded-text">
                   <NumberTicker
@@ -1315,8 +1242,7 @@ export function DraftBriefTab({
                 </ul>
               ) : (
                 <p className="mt-3.5 rounded-xl border border-dashed border-excluded-border/80 bg-white/60 px-3 py-2.5 text-xs text-indigo-900/65">
-                  No exclusions locked yet. Add explicit boundaries to prevent
-                  unpaid scope creep.
+                  No exclusions yet.
                 </p>
               )}
             </div>
@@ -1329,7 +1255,7 @@ export function DraftBriefTab({
                 type="text"
                 value={newExclusion}
                 onChange={(event) => setNewExclusion(event.target.value)}
-                placeholder='e.g. "No online payments in Phase 1"'
+                placeholder='e.g. "No blog in Phase 1"'
                 className="min-w-0 flex-1 rounded-xl border border-excluded-border bg-white/90 px-3 py-1.5 text-xs text-ink-primary placeholder:text-indigo-900/45 focus:border-excluded-text focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
               />
               <LiquidGlassButton
@@ -1357,14 +1283,9 @@ export function DraftBriefTab({
                   <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-confirmed-border bg-confirmed-bg/80 text-confirmed-text">
                     <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   </span>
-                  <div>
-                    <h3 className="text-sm font-semibold text-ink-primary">
-                      Confirmed Constraints
-                    </h3>
-                    <p className="font-mono text-[10px] text-ink-muted">
-                      Agreed guardrails &amp; platform rules
-                    </p>
-                  </div>
+                  <h3 className="text-sm font-semibold text-ink-primary">
+                    Confirmed Constraints
+                  </h3>
                 </div>
                 <span className="rounded-full border border-confirmed-border bg-confirmed-bg/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-confirmed-text">
                   <NumberTicker
@@ -1387,25 +1308,28 @@ export function DraftBriefTab({
                           transition: { duration: 0.16 },
                         }}
                         transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
-                        className="flex items-center gap-2 rounded-xl border border-confirmed-border/75 bg-confirmed-bg/35 px-3 py-1.5 transition-colors focus-within:border-confirmed-text/50 focus-within:bg-white"
+                        className="flex items-start gap-2 rounded-xl border border-confirmed-border/75 bg-confirmed-bg/35 px-3 py-2 transition-colors focus-within:border-confirmed-text/50 focus-within:bg-white"
                       >
-                        <input
-                          type="text"
+                        <textarea
+                          rows={Math.min(
+                            4,
+                            Math.max(1, Math.ceil(constraint.length / 42)),
+                          )}
                           value={constraint}
                           aria-label={`Constraint ${idx + 1}`}
                           onChange={(event) =>
                             handleUpdateConstraintAt(idx, event.target.value)
                           }
-                          className="min-w-0 flex-1 bg-transparent text-xs text-ink-primary focus:outline-none print:hidden"
+                          className="min-w-0 flex-1 resize-none bg-transparent text-xs leading-relaxed text-ink-primary focus:outline-none print:hidden"
                         />
-                        <span className="hidden text-xs text-ink-primary print:inline">
+                        <span className="hidden text-xs leading-relaxed text-ink-primary print:inline">
                           {constraint}
                         </span>
                         <button
                           type="button"
                           onClick={() => handleRemoveConstraintAt(idx)}
                           aria-label={`Remove constraint ${constraint}`}
-                          className="no-print cursor-pointer rounded-md p-1 text-ink-muted transition-colors hover:bg-conflict-bg hover:text-conflict-text"
+                          className="no-print mt-0.5 shrink-0 cursor-pointer rounded-md p-1 text-ink-muted transition-colors hover:bg-conflict-bg hover:text-conflict-text"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -1415,7 +1339,7 @@ export function DraftBriefTab({
                 </ul>
               ) : (
                 <p className="mt-3.5 rounded-xl border border-dashed border-border-subtle bg-canvas/55 px-3 py-2.5 text-xs text-ink-muted">
-                  No technical or business constraints captured yet.
+                  No constraints yet.
                 </p>
               )}
             </div>
@@ -1428,7 +1352,7 @@ export function DraftBriefTab({
                 type="text"
                 value={newConstraint}
                 onChange={(event) => setNewConstraint(event.target.value)}
-                placeholder='e.g. "Deploy to client Vercel account"'
+                placeholder='e.g. "Must run on Vercel"'
                 className="min-w-0 flex-1 rounded-xl border border-border-subtle bg-canvas/85 px-3 py-1.5 text-xs text-ink-primary placeholder:text-ink-muted focus:border-obsidian/40 focus:bg-surface focus:outline-none focus:ring-2 focus:ring-obsidian/10"
               />
               <LiquidGlassButton

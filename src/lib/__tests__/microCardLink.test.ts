@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { encode as encodeQr } from "uqr";
 import {
   buildShareableReplyUrl,
   decodeMicroCardPayload,
@@ -66,5 +67,61 @@ describe("Zero-DB Shareable Client Micro-Card Link (microCardLink)", () => {
     expect(decodeMicroCardPayload("")).toBeNull();
     expect(decodeMicroCardPayload("#q=not-valid-base64!!!")).toBeNull();
     expect(decodeMicroCardPayload("#q=e30")).toBeNull();
+  });
+
+  it("compacts 5 verbose live questions to fit cleanly inside a scannable ECC M QR code without throwing", () => {
+    const verboseQuestions: ClientQuestion[] = Array.from(
+      { length: 5 },
+      (_, idx) => ({
+        id: `q-verbose-${idx + 1}`,
+        tier: idx < 3 ? "blocker" : "important",
+        question: `Detailed clarification question ${idx + 1}: what exact architecture, milestone boundaries, integrations, and approval gates should we lock for Phase 1?`,
+        quickOptions: [
+          "Full custom enterprise architecture with multi-role approvals and audit logging",
+          "Lean Phase 1 MVP with core workflows and phased Phase 2 enhancements",
+          "Standard integrated workflow using third-party SaaS embeds and webhooks",
+          "Defer detailed integration architecture until discovery sprint sign-off",
+        ],
+        resolvesItemIds: [`item-${idx + 1}`],
+        whyItMatters:
+          "Explicitly locking this decision prevents multi-week scope creep, misquoted effort, and handoff disputes during implementation.",
+      }),
+    );
+
+    const qrUrl = buildShareableReplyUrl(
+      "https://briefready-hazel-sigma.vercel.app",
+      verboseQuestions,
+      "Enterprise Dealer Portal",
+      { maxUrlLength: 1850 },
+    );
+
+    expect(qrUrl.length).toBeLessThanOrEqual(1850);
+    // Must encode cleanly in uqr at ECC M without throwing "Data too long"
+    const matrix = encodeQr(qrUrl, { ecc: "M", border: 2 });
+    expect(matrix.size).toBeGreaterThan(20);
+
+    // Must decode cleanly from either full URL or hash fragment
+    const decodedFromFullUrl = decodeMicroCardPayload(qrUrl);
+    expect(decodedFromFullUrl).not.toBeNull();
+    expect(decodedFromFullUrl?.questions).toHaveLength(5);
+  });
+
+  it("defensively sanitizes incomplete questions so Share Link and QR Code never throw", () => {
+    const incompleteQuestion: ClientQuestion = {
+      id: "",
+      tier: "important",
+      question: "Confirm asset handoff?",
+      quickOptions: ["Only one option", "   "],
+      resolvesItemIds: [],
+      whyItMatters: "",
+    };
+
+    const url = buildShareableReplyUrl("http://localhost:3000", [
+      incompleteQuestion,
+    ]);
+    const decoded = decodeMicroCardPayload(url);
+    expect(decoded).not.toBeNull();
+    expect(decoded?.questions[0]?.quickOptions.length).toBeGreaterThanOrEqual(2);
+    expect(decoded?.questions[0]?.whyItMatters.length).toBeGreaterThan(0);
   });
 });

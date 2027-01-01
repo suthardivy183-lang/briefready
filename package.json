@@ -9,7 +9,8 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --exclude src/lib/__tests__/adversarialGauntlet.test.ts",
+    "test:gauntlet": "vitest run src/lib/__tests__/adversarialGauntlet.test.ts",
     "eval:local": "tsx scripts/eval-runner.ts --mode=local",
     "eval:live": "tsx scripts/eval-runner.ts --mode=live --base-url=http://localhost:3000 --delay=1500",
     "eval:hard": "tsx scripts/eval-hard-runner.ts --base-url=http://localhost:3000 --delay=2500"

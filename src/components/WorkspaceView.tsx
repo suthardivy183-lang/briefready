@@ -9,6 +9,7 @@ import {
   FileCheck2,
   FileJson,
   History,
+  Info,
   Lock,
   MessageSquareQuote,
   RefreshCw,
@@ -82,8 +83,10 @@ interface WorkspaceViewProps {
   onAddChecklistItem: (task: string) => void;
   onUpdateQuestionText: (questionId: string, nextText: string) => void;
   onSubmitFollowUp: (replyText: string) => void;
+  maskPii?: boolean;
   historyCount?: number;
   onOpenHistory?: () => void;
+  onOpenDisclosures?: () => void;
 }
 
 export function WorkspaceView({
@@ -111,8 +114,10 @@ export function WorkspaceView({
   onAddChecklistItem,
   onUpdateQuestionText,
   onSubmitFollowUp,
+  maskPii = false,
   historyCount,
   onOpenHistory,
+  onOpenDisclosures,
 }: WorkspaceViewProps) {
   const prefersReducedMotion = useReducedMotion();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("ledger");
@@ -169,6 +174,35 @@ export function WorkspaceView({
     () => analysis.items.filter((item) => item.status === "confirmed").length,
     [analysis.items],
   );
+
+  const conflictCount = useMemo(
+    () => analysis.items.filter((item) => item.status === "conflict").length,
+    [analysis.items],
+  );
+
+  const piiMaskActive = useMemo(
+    () =>
+      maskPii ||
+      analysis.turns.some(
+        (turn) =>
+          turn.maskedText !== turn.rawText ||
+          turn.maskedText.includes("[REDACTED_"),
+      ),
+    [maskPii, analysis.turns],
+  );
+
+  const tbcFieldCount = useMemo(() => {
+    const b = analysis.draftBrief;
+    return [
+      b.projectType,
+      b.projectGoal,
+      b.targetDeadline,
+      b.pageOrScopeSize,
+      b.contentOwner,
+      b.budgetConstraint,
+      b.definitionOfDone,
+    ].filter((val) => val === "To be confirmed").length;
+  }, [analysis.draftBrief]);
 
   const needsAttentionCount = useMemo(
     () =>
@@ -415,15 +449,19 @@ export function WorkspaceView({
               iconLeft={<ReadinessIcon className="h-3.5 w-3.5" />}
               className="rounded-full font-semibold"
             >
-              <span className="inline-flex items-baseline">
-                {readinessGate.prefixText}
+              <span className="inline-flex items-baseline gap-1">
+                {readinessGate.prefixText.trim() ? (
+                  <span>{readinessGate.prefixText.trim()}</span>
+                ) : null}
                 {readinessGate.count !== null ? (
                   <NumberTicker
                     value={readinessGate.count}
                     className="font-mono font-bold"
                   />
                 ) : null}
-                {readinessGate.suffixText}
+                {readinessGate.suffixText.trim() ? (
+                  <span>{readinessGate.suffixText.trim()}</span>
+                ) : null}
               </span>
             </LiquidGlassButton>
 
@@ -480,24 +518,24 @@ export function WorkspaceView({
                         ? { duration: 0.01 }
                         : EDITORIAL_SPRING
                     }
-                    className="liquid-glass-surface fixed left-4 right-4 top-16 z-50 max-h-[calc(100vh-5.5rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl bg-white/94 p-4 sm:absolute sm:left-auto sm:right-0 sm:top-11 sm:w-[23rem]"
+                    className="liquid-glass-surface fixed left-4 right-4 top-16 z-50 max-h-[calc(100vh-5.5rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl bg-white/95 p-4 sm:absolute sm:left-auto sm:right-0 sm:top-11 sm:w-[25rem]"
                   >
-                    <div className="flex items-center justify-between gap-2 border-b border-border-subtle/80 pb-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle/80 pb-2.5">
                       <div className="flex items-center gap-1.5">
                         <ShieldCheck
                           className="h-3.5 w-3.5 text-confirmed-text"
                           aria-hidden="true"
                         />
                         <p className="text-xs font-semibold text-ink-primary">
-                          Zero-Assumption Audit
+                          4-Gate Verification Inspector
                         </p>
                       </div>
                       <span
                         className={cn(
-                          "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium",
+                          "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold",
                           analysis.mode === "live_ai"
-                            ? "border-confirmed-border bg-confirmed-bg/85 text-confirmed-text"
-                            : "border-unclear-border bg-unclear-bg/85 text-unclear-text",
+                            ? "border-confirmed-border bg-confirmed-bg/90 text-confirmed-text"
+                            : "border-unclear-border bg-unclear-bg/90 text-unclear-text",
                         )}
                       >
                         <span
@@ -510,155 +548,183 @@ export function WorkspaceView({
                           aria-hidden="true"
                         />
                         {analysis.mode === "live_ai"
-                          ? "Live AI Verified"
-                          : "Offline Local Mode"}
+                          ? "Live Gemini AI"
+                          : "Offline Fallback"}
                       </span>
                     </div>
 
-                    <div className="mt-3 space-y-2.5 text-xs">
-                      {/* Pass A */}
-                      <div className="rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2">
-                        <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-ink-muted">
-                          Pass A · Extraction &amp; Lint
-                        </p>
-                        <dl className="mt-1.5 space-y-1">
-                          <div className="flex items-center justify-between">
-                            <dt className="text-ink-secondary">
-                              Confirmed Requirements
-                            </dt>
-                            <dd className="font-mono font-semibold text-ink-primary">
-                              <NumberTicker value={totalConfirmedCount} />
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <dt className="text-ink-secondary">
-                              Vague Phrases Flagged
-                            </dt>
-                            <dd className="font-mono font-semibold text-unclear-text">
-                              <NumberTicker value={analysis.lintSmells.length} />
-                            </dd>
-                          </div>
-                        </dl>
+                    {/* Active Model Line (Live Gemini AI models only — never API keys) */}
+                    {telemetry ? (
+                      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-border-subtle/75 bg-canvas/85 px-3 py-1.5 font-mono text-[10px] text-ink-secondary">
+                        <span>Engine models</span>
+                        <span className="max-w-full truncate font-semibold text-ink-primary">
+                          {analysis.mode === "live_ai"
+                            ? telemetry.extractModel === telemetry.verifyModel
+                              ? telemetry.extractModel
+                              : `${telemetry.extractModel} · ${telemetry.verifyModel}`
+                            : "deterministic_offline"}
+                        </span>
                       </div>
+                    ) : null}
+
+                    {/* 4-Gate Verification Checklist */}
+                    <ol className="mt-2.5 space-y-2 text-xs">
+                      {/* Gate 1 */}
+                      <li className="rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-ink-primary">
+                            1. Gate 1 · Smell Linter &amp; PII Masker
+                          </p>
+                          <span
+                            className={cn(
+                              "rounded-full border px-1.5 py-px font-mono text-[9.5px] font-semibold",
+                              piiMaskActive
+                                ? "border-confirmed-border bg-confirmed-bg text-confirmed-text"
+                                : "border-border-subtle bg-surface text-ink-muted",
+                            )}
+                          >
+                            PII Mask: {piiMaskActive ? "Active" : "Off"}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-ink-secondary">
+                          <span className="font-mono font-semibold text-unclear-text">
+                            <NumberTicker value={analysis.lintSmells.length} />
+                          </span>{" "}
+                          vague{" "}
+                          {analysis.lintSmells.length === 1 ? "phrase" : "phrases"}{" "}
+                          flagged.
+                        </p>
+                      </li>
+
+                      {/* Gate 2 */}
+                      <li className="rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-ink-primary">
+                            2. Gate 2 · Spotlighting &amp; Schema
+                          </p>
+                          <span
+                            className={cn(
+                              "rounded-full border px-1.5 py-px font-mono text-[9.5px] font-semibold",
+                              analysis.auditMetrics.injectionAttemptDetected
+                                ? "border-conflict-border bg-conflict-bg text-conflict-text"
+                                : "border-confirmed-border bg-confirmed-bg text-confirmed-text",
+                            )}
+                          >
+                            {analysis.auditMetrics.injectionAttemptDetected
+                              ? "Injection blocked"
+                              : "No injection detected"}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-ink-secondary">
+                          Spotlighting + Zod ·{" "}
+                          <span className="font-mono font-semibold text-ink-primary">
+                            {analysis.turns.length}
+                          </span>{" "}
+                          {analysis.turns.length === 1 ? "turn" : "turns"} audited.
+                        </p>
+                      </li>
 
                       {/* Gate 3 */}
-                      <div className="rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2">
-                        <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-ink-muted">
-                          Gate 3 · Verbatim Grounding
-                        </p>
-                        <dl className="mt-1.5 space-y-1">
-                          <div className="flex items-center justify-between">
-                            <dt className="text-ink-secondary">
-                              Exact Source Quotes Matched
-                            </dt>
-                            <dd className="font-mono font-semibold text-confirmed-text">
-                              <NumberTicker
-                                value={analysis.auditMetrics.verifiedQuotes}
-                              />
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <dt className="text-ink-secondary">
-                              Prompt Injection Guard
-                            </dt>
-                            <dd
-                              className={cn(
-                                "font-mono font-semibold",
-                                analysis.auditMetrics.injectionAttemptDetected
-                                  ? "text-conflict-text"
-                                  : "text-confirmed-text",
-                              )}
-                            >
-                              {analysis.auditMetrics.injectionAttemptDetected
-                                ? "Blocked"
-                                : "Clean"}
-                            </dd>
-                          </div>
-                        </dl>
-                      </div>
-
-                      {/* Pass B */}
-                      <div className="rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2">
-                        <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-ink-muted">
-                          Pass B · Entailment Firewall
-                        </p>
-                        <dl className="mt-1.5 space-y-1">
-                          <div className="flex items-center justify-between">
-                            <dt className="text-ink-secondary">
-                              Unbacked Claims Blocked
-                            </dt>
-                            <dd className="font-mono font-semibold text-unclear-text">
-                              <NumberTicker
-                                value={analysis.auditMetrics.downgradedCount}
-                              />
-                            </dd>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <dt className="text-ink-secondary">
-                              Decision Debt Remaining
-                            </dt>
-                            <dd className="font-mono font-semibold text-ink-primary">
-                              <NumberTicker
-                                value={analysis.decisionDebt.totalDebtPoints}
-                                suffix=" pts"
-                              />
-                            </dd>
-                          </div>
-                        </dl>
-                      </div>
-
-                      {/* Four-Gate Timing Breakdown */}
-                      {telemetry ? (
-                        <div className="rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-ink-muted">
-                              Four-Gate Timing
-                            </p>
-                            <span
-                              title={`Extract: ${telemetry.extractModel} · Verify: ${telemetry.verifyModel}`}
-                              className="max-w-[11rem] truncate rounded-full border border-obsidian/10 bg-white/90 px-2 py-0.5 font-mono text-[9.5px] font-medium text-ink-secondary shadow-[inset_0_1px_0_rgba(255,255,255,0.95)]"
-                            >
-                              {telemetry.extractModel}
-                            </span>
-                          </div>
-
-                          <div className="mt-2 space-y-1.5">
-                            {telemetryBars.map((gate) => (
-                              <div
-                                key={gate.label}
-                                className="grid grid-cols-[4.5rem_1fr_3.5rem] items-center gap-2"
-                              >
-                                <span className="font-mono text-[10px] font-medium text-ink-secondary">
-                                  {gate.label}
-                                </span>
-                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-obsidian/8 shadow-[inset_0_1px_2px_rgba(20,21,23,0.08)]">
-                                  <div
-                                    className={cn(
-                                      "h-full rounded-full bg-gradient-to-r transition-[width] duration-300",
-                                      gate.barClass,
-                                    )}
-                                    style={{ width: `${gate.widthPct}%` }}
-                                    title={`${gate.label} (${gate.caption}): ${gate.ms} ms`}
-                                  />
-                                </div>
-                                <span className="text-right font-mono text-[10px] font-semibold tabular-nums text-ink-primary">
-                                  {gate.ms} ms
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-
-                          <div className="mt-2 flex items-center justify-between border-t border-border-subtle/75 pt-1.5">
-                            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.06em] text-ink-secondary">
-                              Total
-                            </span>
-                            <span className="font-mono text-[11px] font-bold tabular-nums text-confirmed-text">
-                              {telemetry.totalMs} ms
-                            </span>
-                          </div>
+                      <li className="rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-ink-primary">
+                            3. Gate 3 · Verbatim Citation Verifier
+                          </p>
+                          <span className="font-mono text-[10px] font-semibold text-confirmed-text">
+                            <NumberTicker value={verifiedConfirmedCount} />/
+                            <NumberTicker value={totalConfirmedCount} /> exact
+                          </span>
                         </div>
-                      ) : null}
-                    </div>
+                        <p className="mt-1 text-[11px] text-ink-secondary">
+                          <span className="font-mono font-semibold text-confirmed-text">
+                            <NumberTicker
+                              value={analysis.auditMetrics.verifiedQuotes}
+                            />
+                          </span>{" "}
+                          exact offsets ·{" "}
+                          <span className="font-mono font-semibold text-unclear-text">
+                            <NumberTicker
+                              value={analysis.auditMetrics.downgradedCount}
+                            />
+                          </span>{" "}
+                          downgraded.
+                        </p>
+                      </li>
+
+                      {/* Gate 4 */}
+                      <li className="rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.07em] text-ink-primary">
+                            4. Gate 4 · Entailment &amp; Conflict Radar
+                          </p>
+                          <span
+                            className={cn(
+                              "rounded-full border px-1.5 py-px font-mono text-[9.5px] font-semibold",
+                              conflictCount > 0
+                                ? "border-conflict-border bg-conflict-bg text-conflict-text"
+                                : "border-confirmed-border bg-confirmed-bg text-confirmed-text",
+                            )}
+                          >
+                            {conflictCount}{" "}
+                            {conflictCount === 1 ? "conflict" : "conflicts"} flagged
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] text-ink-secondary">
+                          Zero invented fields ({tbcFieldCount} locked to{" "}
+                          <span className="font-mono text-missing-accent">
+                            To be confirmed
+                          </span>
+                          ) ·{" "}
+                          <span className="font-mono font-semibold text-ink-primary">
+                            <NumberTicker
+                              value={analysis.decisionDebt.totalDebtPoints}
+                              suffix=" debt pts"
+                            />
+                          </span>
+                          .
+                        </p>
+                      </li>
+                    </ol>
+
+                    {/* Four-Gate Timing Breakdown */}
+                    {telemetry ? (
+                      <div className="mt-2.5 rounded-xl border border-border-subtle/80 bg-canvas/70 px-3 py-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.09em] text-ink-muted">
+                            Four-Gate Timing
+                          </p>
+                          <span className="font-mono text-[10.5px] font-bold tabular-nums text-confirmed-text">
+                            Total {telemetry.totalMs} ms
+                          </span>
+                        </div>
+
+                        <div className="mt-2 space-y-1.5">
+                          {telemetryBars.map((gate) => (
+                            <div
+                              key={gate.label}
+                              className="grid grid-cols-[4.5rem_1fr_3.5rem] items-center gap-2"
+                            >
+                              <span className="font-mono text-[10px] font-medium text-ink-secondary">
+                                {gate.label}
+                              </span>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-obsidian/8 shadow-[inset_0_1px_2px_rgba(20,21,23,0.08)]">
+                                <div
+                                  className={cn(
+                                    "h-full rounded-full bg-gradient-to-r transition-[width] duration-300",
+                                    gate.barClass,
+                                  )}
+                                  style={{ width: `${gate.widthPct}%` }}
+                                  title={`${gate.label} (${gate.caption}): ${gate.ms} ms`}
+                                />
+                              </div>
+                              <span className="text-right font-mono text-[10px] font-semibold tabular-nums text-ink-primary">
+                                {gate.ms} ms
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
 
                     {analysis.mode === "deterministic_fallback" && (
                       <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-canvas/85 px-3 py-2 text-[11px] text-ink-secondary">
@@ -712,16 +778,6 @@ export function WorkspaceView({
                 )}
               </AnimatePresence>
             </div>
-
-            <LiquidGlassButton
-              variant="glass"
-              size="sm"
-              onClick={onClearLocalData}
-              iconLeft={<Trash2 className="h-3.5 w-3.5" />}
-              className="hidden text-ink-secondary hover:border-conflict-border hover:text-conflict-text md:inline-flex"
-            >
-              Clear Local Data
-            </LiquidGlassButton>
           </div>
         </div>
 
@@ -861,17 +917,30 @@ export function WorkspaceView({
               className="h-3.5 w-3.5 text-confirmed-text"
               aria-hidden="true"
             />
-            Auto-saved locally in your browser · No account or database
+            Zero DB · Browser-Only Storage
           </span>
-          <LiquidGlassButton
-            variant="ghost"
-            size="xs"
-            onClick={onClearLocalData}
-            iconLeft={<Trash2 className="h-3.5 w-3.5" />}
-            className="text-ink-muted hover:border-conflict-border hover:text-conflict-text"
-          >
-            Clear Local Data
-          </LiquidGlassButton>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenDisclosures ? (
+              <LiquidGlassButton
+                variant="ghost"
+                size="xs"
+                onClick={onOpenDisclosures}
+                iconLeft={<Info className="h-3.5 w-3.5" />}
+                className="text-ink-muted hover:text-ink-primary"
+              >
+                AI &amp; Privacy Disclosures
+              </LiquidGlassButton>
+            ) : null}
+            <LiquidGlassButton
+              variant="ghost"
+              size="xs"
+              onClick={onClearLocalData}
+              iconLeft={<Trash2 className="h-3.5 w-3.5" />}
+              className="text-ink-muted hover:border-conflict-border hover:text-conflict-text"
+            >
+              Clear Local Data
+            </LiquidGlassButton>
+          </div>
         </div>
       </footer>
     </div>

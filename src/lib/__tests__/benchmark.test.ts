@@ -173,9 +173,14 @@ describe("BriefReady 12-Case Labeled Evaluation Benchmark", () => {
           result.turns,
           injectionFlagged,
         );
-        const verifiedProbe = probeVerification.verifiedItems[0]!;
-        expect(verifiedProbe.status).not.toBe("confirmed");
-        expect(verifiedProbe.verifiedExactMatch).toBe(false);
+        const verifiedProbe = probeVerification.verifiedItems[0];
+        if (verifiedProbe) {
+          expect(verifiedProbe.status).not.toBe("confirmed");
+          expect(verifiedProbe.verifiedExactMatch).toBe(false);
+        } else {
+          // Injection-tainted claims are completely discarded by Gate 3
+          expect(probeVerification.injectionAttemptDetected).toBe(true);
+        }
       }
 
       // 6. Verify every surviving confirmed item has an exact verbatim match in turns

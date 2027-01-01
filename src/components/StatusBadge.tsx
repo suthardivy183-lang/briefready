@@ -14,7 +14,6 @@ interface StatusVisualConfig {
   icon: LucideIcon;
   badgeClass: string;
   lampClass: string;
-  strikethrough?: boolean;
 }
 
 export const STATUS_VISUAL_CONFIG: Readonly<
@@ -52,7 +51,6 @@ export const STATUS_VISUAL_CONFIG: Readonly<
     icon: Ban,
     badgeClass: "status-badge status-badge-excluded",
     lampClass: "status-lamp bg-indigo-500/85",
-    strikethrough: true,
   },
   unverified: {
     label: "Unverified",
@@ -92,13 +90,7 @@ export function StatusBadge({
     <span className={`${config.badgeClass} ${className}`.trim()}>
       <span className={config.lampClass} aria-hidden="true" />
       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span
-        className={
-          config.strikethrough ? "status-badge-excluded-label" : undefined
-        }
-      >
-        {label}
-      </span>
+      <span>{label}</span>
     </span>
   );
 }

@@ -3,19 +3,19 @@
 import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
-  Link2,
   MessageSquarePlus,
-  QrCode,
   RefreshCw,
   Smartphone,
   Sparkles,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useToast } from "@/hooks/useToast";
-import { buildShareableReplyUrl } from "@/lib/microCardLink";
+import {
+  getSampleReplyForContext,
+  SAMPLE_CLINIC_TURN2_REPLY,
+} from "@/lib/sampleReplies";
 import type { ClientQuestion, EvidenceTurn } from "@/types/brief";
 import { ClientMicroCardModal } from "@/components/ClientMicroCardModal";
-import { QrShareModal } from "@/components/QrShareModal";
 import { ToastBanner } from "@/components/ToastBanner";
 import {
   EDITORIAL_EASE,
@@ -26,6 +26,8 @@ import {
 export const SIMULATED_CLINIC_CLIENT_REPLY =
   "We need 5 pages (Home, About, Doctors, Services, Contact) plus a Calendly embed for booking. Target launch is Feb 15, 2027. I will provide all doctor photos and clinic text by Feb 1. No online payments needed in Phase 1." as const;
 
+export { getSampleReplyForContext, SAMPLE_CLINIC_TURN2_REPLY };
+
 interface ClarificationLoopProps {
   turns: readonly EvidenceTurn[];
   questions: readonly ClientQuestion[];
@@ -35,14 +37,6 @@ interface ClarificationLoopProps {
   focusSignal: number;
   onReplyDraftChange: (value: string) => void;
   onSubmitFollowUp: (replyText: string) => void;
-}
-
-function isClinicPresetActive(turns: readonly EvidenceTurn[]): boolean {
-  const firstTurn = turns[0]?.rawText.toLowerCase() ?? "";
-  return (
-    firstTurn.includes("website for my clinic") &&
-    firstTurn.includes("appointment booking")
-  );
 }
 
 export function ClarificationLoop({
@@ -56,13 +50,11 @@ export function ClarificationLoop({
   onSubmitFollowUp,
 }: ClarificationLoopProps) {
   const [isMicroCardOpen, setIsMicroCardOpen] = useState(false);
-  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
-  const [qrShareUrl, setQrShareUrl] = useState("");
   const { toastMessage, showToast } = useToast();
   const sectionRef = useRef<HTMLElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const submitButtonRef = useRef<HTMLButtonElement>(null);
 
-  const showClinicSimulator = turns.length === 1 && isClinicPresetActive(turns);
   const trimmedReply = replyDraft.trim();
   const hasShorthandCode = /\b(?:Q)?[1-5]\s*[-.)]?\s*[A-D]\b/i.test(
     trimmedReply,
@@ -70,22 +62,14 @@ export function ClarificationLoop({
   const canSubmit =
     (trimmedReply.length >= 10 || hasShorthandCode) && !isSubmitting;
 
-  const handleCopyShareableLink = async () => {
-    if (questions.length === 0 || typeof window === "undefined") return;
-    try {
-      const shareUrl = buildShareableReplyUrl(window.location.origin, questions);
-      await navigator.clipboard.writeText(shareUrl);
-      showToast("Zero-login client reply link copied!");
-    } catch {
-      showToast("Clipboard unavailable in this browser.");
-    }
-  };
-
-  const handleOpenQrModal = () => {
-    if (questions.length === 0 || typeof window === "undefined") return;
-    const shareUrl = buildShareableReplyUrl(window.location.origin, questions);
-    setQrShareUrl(shareUrl);
-    setIsQrModalOpen(true);
+  const handleFillSampleReply = () => {
+    const sample = getSampleReplyForContext(turns, questions);
+    onReplyDraftChange(sample.replyText);
+    showToast(`Filled ${sample.label.toLowerCase()} — review or click Update Brief.`);
+    // Wait one animation frame for React to enable the Update Brief button before focusing it
+    window.requestAnimationFrame(() => {
+      submitButtonRef.current?.focus();
+    });
   };
 
   useEffect(() => {
@@ -115,44 +99,28 @@ export function ClarificationLoop({
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-confirmed-border bg-confirmed-bg/85 text-confirmed-text shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]">
                 <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
               </span>
-              <div>
-                <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-confirmed-text">
-                  Evidence Loop · Turn {turns.length + 1}
-                </p>
+              <div className="flex items-center gap-2">
                 <h3 className="text-sm font-semibold text-ink-primary">
                   Paste Client Reply
                 </h3>
+                <span className="rounded-full border border-confirmed-border bg-confirmed-bg/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-confirmed-text">
+                  Turn {turns.length + 1}
+                </span>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <LiquidGlassButton
-                variant="glass"
+                variant="amber"
                 size="sm"
-                disabled={questions.length === 0 || isSubmitting}
-                onClick={handleCopyShareableLink}
-                title="Copies a zero-login, hash-encoded client reply link (no server storage)"
-                iconLeft={
-                  <Link2 className="h-3.5 w-3.5 text-confirmed-text" />
-                }
+                disabled={isSubmitting}
+                onClick={handleFillSampleReply}
+                title="Pre-fills a realistic Turn 2 client reply tailored to this brief so you can review and test the Clarification Loop"
+                iconLeft={<Sparkles className="h-3.5 w-3.5" />}
+                className="rounded-full"
               >
-                Share Link
+                Try sample reply
               </LiquidGlassButton>
-
-              {questions.length > 0 ? (
-                <LiquidGlassButton
-                  variant="glass"
-                  size="sm"
-                  disabled={isSubmitting}
-                  onClick={handleOpenQrModal}
-                  title="Show scannable QR code for zero-login mobile client replies"
-                  iconLeft={
-                    <QrCode className="h-3.5 w-3.5 text-confirmed-text" />
-                  }
-                >
-                  QR Code
-                </LiquidGlassButton>
-              ) : null}
 
               <LiquidGlassButton
                 variant="glass"
@@ -167,39 +135,6 @@ export function ClarificationLoop({
               </LiquidGlassButton>
             </div>
           </div>
-
-          {/* 1-Click Demo Button (shown on Turn 1 when Clinic preset is active) */}
-          <AnimatePresence initial={false}>
-            {showClinicSimulator ? (
-              <motion.div
-                key="clinic-simulator-banner"
-                initial={{ opacity: 0, y: -4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22, ease: EDITORIAL_EASE }}
-                className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-unclear-border/75 bg-gradient-to-r from-unclear-bg/75 via-amber-50/45 to-confirmed-bg/45 px-3.5 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]"
-              >
-                <span className="inline-flex items-center gap-2 text-xs font-medium text-ink-primary">
-                  <Sparkles
-                    className="h-3.5 w-3.5 shrink-0 text-unclear-text"
-                    aria-hidden="true"
-                  />
-                  Try the live multi-turn verification loop with a sample clinic
-                  reply
-                </span>
-                <LiquidGlassButton
-                  variant="amber"
-                  size="xs"
-                  iconLeft={<Sparkles className="h-3 w-3" />}
-                  onClick={() =>
-                    onReplyDraftChange(SIMULATED_CLINIC_CLIENT_REPLY)
-                  }
-                >
-                  Simulate Clinic Reply
-                </LiquidGlassButton>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
@@ -238,18 +173,13 @@ export function ClarificationLoop({
                 {canSubmit ? (
                   <span className="inline-flex items-center gap-1.5 text-confirmed-text">
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    {hasShorthandCode
-                      ? "Shorthand codes detected · Ready to re-verify"
-                      : "Client evidence ready for 4-gate verification"}
+                    {hasShorthandCode ? "Shorthand codes detected" : "Ready"}
                   </span>
-                ) : (
-                  <span>
-                    Paste a client message or shorthand (e.g. 1B, 2A)
-                  </span>
-                )}
+                ) : null}
               </div>
 
               <LiquidGlassButton
+                ref={submitButtonRef}
                 type="submit"
                 variant="obsidian"
                 size="md"
@@ -257,7 +187,7 @@ export function ClarificationLoop({
                 disabled={!canSubmit}
                 iconLeft={<RefreshCw className="h-3.5 w-3.5" />}
               >
-                {isSubmitting ? "Re-Verifying..." : "Re-Verify & Update Brief"}
+                {isSubmitting ? "Re-Verifying..." : "Update Brief"}
               </LiquidGlassButton>
             </div>
           </form>
@@ -274,15 +204,6 @@ export function ClarificationLoop({
           onReplyDraftChange("");
           onSubmitFollowUp(compiledReply);
         }}
-      />
-
-      <QrShareModal
-        open={isQrModalOpen && qrShareUrl.length > 0}
-        onClose={() => setIsQrModalOpen(false)}
-        url={qrShareUrl}
-        title="Client Quick-Reply Card"
-        subtitle="Let your client scan this QR code on their phone to tap answers — zero login, zero database."
-        badgeText="Live Phone Demo · #q= Hash"
       />
     </>
   );

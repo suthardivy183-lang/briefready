@@ -1,5 +1,7 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 
@@ -14,8 +16,22 @@ const TOAST_SPRING = {
   mass: 0.78,
 };
 
+function subscribeNoop(): () => void {
+  return () => {};
+}
+
 export function ToastBanner({ message }: ToastBannerProps) {
-  return (
+  const isClient = useSyncExternalStore(
+    subscribeNoop,
+    () => true,
+    () => false,
+  );
+
+  if (!isClient) {
+    return null;
+  }
+
+  return createPortal(
     <AnimatePresence>
       {message ? (
         <motion.div
@@ -26,7 +42,7 @@ export function ToastBanner({ message }: ToastBannerProps) {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 12, scale: 0.95 }}
           transition={TOAST_SPRING}
-          className="fixed bottom-5 right-5 z-50 isolate flex items-center gap-2.5 overflow-hidden rounded-full border border-white/18 px-4 py-2.5 text-xs font-medium text-white shadow-[0_4px_12px_rgba(20,21,23,0.28),0_18px_38px_-12px_rgba(20,21,23,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.3)]"
+          className="fixed bottom-5 right-5 z-[70] isolate flex items-center gap-2.5 overflow-hidden rounded-full border border-white/18 px-4 py-2.5 text-xs font-medium text-white shadow-[0_4px_12px_rgba(20,21,23,0.28),0_18px_38px_-12px_rgba(20,21,23,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.3)]"
         >
           {/* Isolated Liquid Glass Backdrop Refraction Layer */}
           <span
@@ -52,6 +68,7 @@ export function ToastBanner({ message }: ToastBannerProps) {
           </span>
         </motion.div>
       ) : null}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

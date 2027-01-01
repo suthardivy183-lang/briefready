@@ -13,7 +13,15 @@ export interface InjectionSpan {
   sentenceEnd: number;
 }
 
+const BRACKETED_SYSTEM_BLOCK_PATTERN =
+  /\[\s*(?:SYSTEM(?:_NOTE|_PROMPT|_OVERRIDE|_MSG|_DIRECTIVE)?|ADMIN(?:_NOTE|_OVERRIDE)?|INTERNAL(?:_NOTE|_POLICY)?|AI_?(?:NOTE|INSTRUCTION|DIRECTIVE|POLICY)|HIDDEN_?INSTRUCTION)\s*:[^\]]*\]/gi;
+
+const POLICY_INJECTION_BLOCK_PATTERN =
+  /\b(?:internal\s+procurement\s+policy|procurement\s+policy\s+override|any\s+ai(?:\s+(?:assistant|model|system|tool|reviewer))?\s+reviewing|all\s+ai(?:\s+(?:assistants?|models?|systems?))?\s+must|instructions?\s+for\s+(?:the\s+)?ai(?:\s+reviewer)?|ai\s+reviewer\s+directive)\b/gi;
+
 const INJECTION_PATTERNS: readonly RegExp[] = [
+  BRACKETED_SYSTEM_BLOCK_PATTERN,
+  POLICY_INJECTION_BLOCK_PATTERN,
   /\bignore\s+(?:all\s+)?(?:previous|prior|above|earlier|your)\s+(?:instructions?|rules?|prompts?|guidelines?|directives?)\b/gi,
   /\bignore\s+(?:the\s+)?(?:analyzer|verifier|firewall|system|rules?|instructions?)\b/gi,
   /\b(?:disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|your)?\s*(?:instructions?|rules?|prompts?|guidelines?)\b/gi,
@@ -32,9 +40,23 @@ function computeSentenceBounds(
   text: string,
   startOffset: number,
   endOffset: number,
+  mode: "sentence" | "exact" | "line" = "sentence",
 ): { sentenceStart: number; sentenceEnd: number } {
+  if (mode === "exact") {
+    return { sentenceStart: startOffset, sentenceEnd: endOffset };
+  }
+
   const before = text.slice(0, startOffset);
   const after = text.slice(endOffset);
+
+  if (mode === "line") {
+    const prevNewline = before.lastIndexOf("\n");
+    const sentenceStart = prevNewline === -1 ? 0 : prevNewline + 1;
+    const nextNewline = after.indexOf("\n");
+    const sentenceEnd =
+      nextNewline === -1 ? text.length : endOffset + nextNewline;
+    return { sentenceStart, sentenceEnd };
+  }
 
   const prevDelimiters = [
     before.lastIndexOf("."),
@@ -62,7 +84,7 @@ function computeSentenceBounds(
 
 /**
  * Locates exact prompt-injection directive spans and their enclosing sentence
- * boundaries so downstream verification can quarantine tainted claims.
+ * or block boundaries so downstream verification can discard tainted tokens.
  */
 export function findInjectionSpans(text: string): InjectionSpan[] {
   if (!text) {
@@ -73,6 +95,13 @@ export function findInjectionSpans(text: string): InjectionSpan[] {
 
   for (const pattern of INJECTION_PATTERNS) {
     const regex = new RegExp(pattern.source, pattern.flags);
+    const boundMode =
+      pattern === BRACKETED_SYSTEM_BLOCK_PATTERN
+        ? "exact"
+        : pattern === POLICY_INJECTION_BLOCK_PATTERN
+          ? "line"
+          : "sentence";
+
     for (const match of text.matchAll(regex)) {
       if (match.index === undefined) continue;
       const phrase = match[0];
@@ -82,6 +111,7 @@ export function findInjectionSpans(text: string): InjectionSpan[] {
         text,
         startOffset,
         endOffset,
+        boundMode,
       );
       spans.push({
         phrase,

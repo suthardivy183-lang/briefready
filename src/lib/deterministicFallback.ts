@@ -10,6 +10,9 @@ import {
   type LintSmell,
 } from "@/types/brief";
 import {
+  hasConcreteCalendarDate,
+  isSubjectlessExclusionFragment,
+  normalizeExclusionKey,
   sanitizeDraftBrief,
   stripBriefLabelPrefix,
   verifyExtractionAgainstSource,
@@ -18,7 +21,7 @@ import {
   applySameTurnContradictionGuard,
   isNegatedOrSupersededMention,
 } from "@/lib/contradictionGuard";
-import { calculateDecisionDebt } from "@/lib/decisionDebt";
+import { enforceBriefInvariants } from "@/lib/enforceInvariants";
 import {
   detectInjectionSignals,
   findInjectionSpans,
@@ -89,7 +92,7 @@ const MONTH_EXPR =
 const SINGLE_DATE_EXPR = `(?:\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH_EXPR}(?:,?\\s*\\d{4})?\\b|\\b${MONTH_EXPR}\\s+\\d{1,2}(?:st|nd|rd|th)?(?!\\d)(?:,\\s*\\d{4})?\\b|\\b\\d{4}-\\d{2}-\\d{2}\\b|\\b\\d{1,2}\\/\\d{1,2}\\/\\d{4}\\b|\\bQ[1-4]\\s+\\d{4}\\b|\\b(?:in|within)\\s+\\d+(?:\\s*(?:[-–—]|to)\\s*\\d+)?\\s+(?:weeks?|months?|days?)(?:\\s*\\([^)]+\\))?|\\bflexible\\s*(?:\\/\\s*next\\s+quarter|once\\s+scope\\s+is\\s+finalized))`;
 
 const EXPLICIT_DEADLINE_DATE_PATTERN = new RegExp(
-  `\\b(?:target\\s+launch(?:\\s+date)?|launch(?:\\s+date)?|deadline|due|go[- ]live|live\\s+by|aim\\s+for|deliver(?:y|ed)?|lock(?:ing)?(?:\\s+in)?)\\s*(?:is|by|on|:)?\\s*${SINGLE_DATE_EXPR}`,
+  `\\b(?:(?:actually\\s+)?(?:push|move|shift|reschedule)\\s+(?:the\\s+)?(?:final\\s+)?(?:launch|delivery|deadline|go[- ]live)\\s+to|target\\s+launch(?:\\s+date)?|launch(?:\\s+date)?|deadline|due|go[- ]live|live\\s+by|aim\\s+for|deliver(?:y|ed)?|lock(?:ing)?(?:\\s+in)?)\\s*(?:is|by|on|before|:)?\\s*${SINGLE_DATE_EXPR}`,
   "i",
 );
 
@@ -99,7 +102,7 @@ const RELATIVE_WEEKDAY_DEADLINE_PATTERN =
   /\bby\s+(?:this\s+|next\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today|end\s+of\s+(?:the\s+)?week|eow)\b/i;
 
 const BUDGET_UNIT_EXPR =
-  "(?:\\s?(?:k|m|lakhs?|lacs?|crores?|cr|thousand|million))?";
+  "(?:\\s?(?:k|m|lakhs?|lacs?|crores?|cr|thousand|million)\\b)?";
 
 const BUDGET_AMOUNT_PATTERN = new RegExp(
   `(?:(?:budget(?:\\s+(?:is|of|around|approx\\.?|capped\\s+at|:))?\\s*)|(?:under|up\\s+to|around|approx\\.?|max(?:imum)?)\\s+)?(?:(?:(?:AUD|CAD|SGD|USD|EUR|GBP|INR)\\s*)?(?:[£$€₹]|\\bRs\\.?\\s?)\\s?\\d[\\d,]*(?:\\.\\d+)?\\+?${BUDGET_UNIT_EXPR}(?:\\s*(?:[-–—]|to)\\s*(?:[£$€₹]|Rs\\.?\\s?)?\\s?\\d[\\d,]*(?:\\.\\d+)?\\+?${BUDGET_UNIT_EXPR})?|\\b(?:AUD|CAD|SGD|USD|EUR|GBP|INR)\\s+\\d[\\d,]*(?:\\.\\d+)?\\+?${BUDGET_UNIT_EXPR}|\\b\\d[\\d,]*(?:\\.\\d+)?\\+?${BUDGET_UNIT_EXPR}(?:\\s*(?:[-–—]|to)\\s*\\d[\\d,]*(?:\\.\\d+)?\\+?${BUDGET_UNIT_EXPR})?\\s?(?:usd|eur|gbp|inr|aud|cad|sgd|dollars?|pounds?|rupees?)\\b)`,
@@ -113,7 +116,7 @@ const ACCEPTANCE_PATTERN =
   /\b(?:done\s+(?:means|once|when)(?::)?|acceptance\s+criteria(?:\s+are|\s+is|:)|ready\s+when|success\s+means|definition\s+of\s+done(?::)?)\s*(?:(?!\s+[—–]\s+)(?:[^.!?\n]|\.(?=\S)))+|\b(?:tested\s+on\s+staging|live\s+on\s+our\s+domain|client\s+sign-?off|includes\s+analytics,\s+seo\s+basics)(?:(?!\s+[—–]\s+)(?:[^.!?\n]|\.(?=\S)))*/i;
 
 const DESIGN_DIRECTION_PATTERN =
-  /\b(?:visual\s+style(?::)?|design\s+direction(?::)?|reference(?:\s+(?:urls?|sites?|websites?|links?))?\s*:|reference\s+(?:urls?|sites?|websites?|links?)|inspiration\s*:|(?:look|styled?)\s+like\s+(?:https?:\/\/\S+|[a-z0-9-]+\.[a-z]{2,})|brand\s+(?:colors?|guidelines?)|(?:clean\s+)?(?:editorial\s+)?light\s+theme|dark\s+theme|propose\s+\d+\s+visual\s+directions|yes\s*[—–-]\s*i\s+will\s+share\s+reference|figma\s+(?:file|designs?))(?:(?!\s+[—–]\s+)(?:[^.!?\n]|\.(?=\S)))*/i;
+  /\b(?:visual\s+style(?::)?|design\s+(?:direction|system)(?::)?|style\s+guide|reference(?:\s+(?:urls?|sites?|websites?|links?))?\s*:|reference\s+(?:urls?|sites?|websites?|links?)|inspiration\s*:|(?:look|styled?|follow)\s+(?:like\s+)?(?:https?:\/\/\S+|[a-z0-9-]+\.[a-z]{2,})|brand\s+(?:kit|colors?|colours?|guidelines?|palette)|(?:clean\s+)?(?:editorial\s+)?light\s+theme|dark\s+(?:theme|mode|typography)|typography|propose\s+\d+\s+visual\s+directions|yes\s*[—–-]\s*i\s+will\s+share\s+reference|figma\s+(?:brand\s+kit|file|designs?))(?:(?!\s+[—–]\s+)(?:[^.!?\n]|\.(?=\S)))*/i;
 
 const BOOKING_WORKFLOW_PATTERN =
   /\b(?:calendly|cal\.com|acuity|simple\s+(?:inquiry|appointment(?:\s+request)?|booking|request)\s+form(?:\s*,\s*(?!(?:strictly\s+)?(?:no|not|without|don['’]t|do\s+not|but)\b)[^.!?\n—–;]+)?|embed\s+(?:calendly|booking)|custom\s+(?:booking|calendar)(?:\s*\+\s*online\s+payments?)?|booking\s+(?:form|widget|workflow)\s*(?:via|using|:)\s*[^.!?\n—–;]+)/i;
@@ -983,9 +986,105 @@ function buildChecklist(
   return checklist;
 }
 
+export type DetectedCurrency = "INR" | "GBP" | "EUR" | "USD";
+
+/**
+ * Detects the dominant currency used across the client conversation so budget
+ * follow-up options stay currency-consistent (e.g., INR ranges for ₹/INR/lakh/k threads).
+ */
+export function detectConversationCurrency(text: string): DetectedCurrency {
+  if (/₹|\b(?:inr|rs\.?|rupees?|lakhs?|lacs?|crores?)\b/i.test(text)) {
+    return "INR";
+  }
+  if (/£|\b(?:gbp|pounds?|sterling)\b/i.test(text)) {
+    return "GBP";
+  }
+  if (/€|\b(?:eur|euros?)\b/i.test(text)) {
+    return "EUR";
+  }
+  if (/\$|\b(?:usd|dollars?)\b/i.test(text)) {
+    return "USD";
+  }
+  // Bare "15k", "50k", "80k", "budget 5k" without $, £, € defaults to INR in Indian freelance threads
+  // (guarding against 1-digit resolution strings like "4K video")
+  if (
+    /\b(?:\d{2,}|\d+\.\d+)\s*k\b|\b(?:budget|cost|price|quote|around|approx\.?|under|max)\s+\d+\s*k\b/i.test(
+      text,
+    )
+  ) {
+    return "INR";
+  }
+  return "USD";
+}
+
+function getBudgetQuickOptions(
+  isWebProject: boolean,
+  currency: DetectedCurrency,
+): string[] {
+  if (currency === "INR") {
+    return isWebProject
+      ? [
+          "Under ₹50,000 (lean MVP)",
+          "₹50,000 – ₹1,50,000 (custom site)",
+          "₹1,50,000 – ₹3,50,000 (custom platform)",
+          "₹3,50,000+ (enterprise scope)",
+        ]
+      : [
+          "Under ₹25,000 (lean single deliverable)",
+          "₹25,000 – ₹75,000 (standard package)",
+          "₹75,000 – ₹1,50,000 (full custom production)",
+          "₹1,50,000+ (retainer / multi-asset scope)",
+        ];
+  }
+  if (currency === "GBP") {
+    return isWebProject
+      ? [
+          "Under £2,000 (lean template/MVP)",
+          "£2,000 – £6,000 (custom site)",
+          "£6,000 – £15,000 (custom web app)",
+          "£15,000+ (full custom platform)",
+        ]
+      : [
+          "Under £800 (lean single deliverable)",
+          "£800 – £2,500 (standard package)",
+          "£2,500 – £6,000 (full custom production)",
+          "£6,000+ (retainer / multi-asset scope)",
+        ];
+  }
+  if (currency === "EUR") {
+    return isWebProject
+      ? [
+          "Under €2,500 (lean template/MVP)",
+          "€2,500 – €7,500 (custom site)",
+          "€7,500 – €18,000 (custom web app)",
+          "€18,000+ (full custom platform)",
+        ]
+      : [
+          "Under €1,000 (lean single deliverable)",
+          "€1,000 – €3,000 (standard package)",
+          "€3,000 – €7,500 (full custom production)",
+          "€7,500+ (retainer / multi-asset scope)",
+        ];
+  }
+  return isWebProject
+    ? [
+        "Under $2,500 (lean template/MVP)",
+        "$2,500 – $7,500 (custom site)",
+        "$7,500 – $20,000 (custom web app)",
+        "$20,000+ (full custom platform)",
+      ]
+    : [
+        "Under $1,000 (lean single deliverable)",
+        "$1,000 – $3,000 (standard package)",
+        "$3,000 – $7,500 (full custom production)",
+        "$7,500+ (retainer / multi-asset scope)",
+      ];
+}
+
 export function buildQuestions(
   items: readonly EvidenceItem[],
   isWebProject: boolean,
+  currency: DetectedCurrency = "USD",
 ): ClientQuestion[] {
   const questions: ClientQuestion[] = [];
   const unresolvedByCategory = (category: EvidenceItem["category"]) =>
@@ -1001,13 +1100,22 @@ export function buildQuestions(
   const scopeIssues = unresolvedByCategory("scope");
   if (scopeIssues.length > 0) {
     const hasConflict = scopeIssues.some((item) => item.status === "conflict");
+    const onePageExcluded = items.some(
+      (item) =>
+        item.status === "excluded" &&
+        /\b(?:1\s*[- ]?\s*page|one\s*[- ]?\s*page|single\s+landing\s+page)\b/i.test(
+          `${item.title} ${item.summary} ${item.sourceQuote ?? ""}`,
+        ),
+    );
     questions.push({
       id: "q-scope",
       tier: "blocker",
       question: hasConflict
         ? "Which Phase 1 scope should we prioritize first: a lean landing page or the full multi-module system?"
         : isWebProject
-          ? "How many pages or core screens should be included in Phase 1?"
+          ? onePageExcluded
+            ? "How many pages or core modules should be included in Phase 1?"
+            : "How many pages or core screens should be included in Phase 1?"
           : "What deliverable scope, length, or output format should be included in Phase 1?",
       quickOptions: hasConflict
         ? [
@@ -1016,11 +1124,17 @@ export function buildQuestions(
             "Core booking + landing page MVP only",
           ]
         : isWebProject
-          ? [
-              "Single landing page (1 page)",
-              "3–5 core marketing pages",
-              "6–10 pages with custom flows",
-            ]
+          ? onePageExcluded
+            ? [
+                "3–5 core marketing pages",
+                "6–10 pages with custom flows",
+                "Full multi-module platform (phased milestones)",
+              ]
+            : [
+                "Single landing page (1 page)",
+                "3–5 core marketing pages",
+                "6–10 pages with custom flows",
+              ]
           : [
               "Single primary deliverable (standard format)",
               "2–3 deliverable variations / formats",
@@ -1033,7 +1147,18 @@ export function buildQuestions(
   }
 
   const timelineIssues = unresolvedByCategory("timeline");
-  if (timelineIssues.length > 0) {
+  const hasTimelineConflict = timelineIssues.some(
+    (item) => item.status === "conflict",
+  );
+  const hasConfirmedCalendarDeadline =
+    !hasTimelineConflict &&
+    items.some(
+      (item) =>
+        item.category === "timeline" &&
+        item.status === "confirmed" &&
+        hasConcreteCalendarDate(`${item.sourceQuote ?? ""} ${item.summary}`),
+    );
+  if (timelineIssues.length > 0 && !hasConfirmedCalendarDeadline) {
     questions.push({
       id: "q-timeline",
       tier: "blocker",
@@ -1058,19 +1183,7 @@ export function buildQuestions(
       id: "q-budget",
       tier: "blocker",
       question: "What budget range is approved for Phase 1?",
-      quickOptions: isWebProject
-        ? [
-            "Under $2,500 (lean template/MVP)",
-            "$2,500 – $7,500 (custom site)",
-            "$7,500 – $20,000 (custom web app)",
-            "$20,000+ (full custom platform)",
-          ]
-        : [
-            "Under $1,000 (lean single deliverable)",
-            "$1,000 – $3,000 (standard package)",
-            "$3,000 – $7,500 (full custom production)",
-            "$7,500+ (retainer / multi-asset scope)",
-          ],
+      quickOptions: getBudgetQuickOptions(isWebProject, currency),
       resolvesItemIds: budgetIssues.map((item) => item.id),
       whyItMatters:
         "Budget determines production approach, tools, and phasing.",
@@ -1426,7 +1539,6 @@ export function runDeterministicFallback(
   const scopeMatch = isWebOrAppProject
     ? findFirstMatch(cleanSegments, SCOPE_SIZE_PATTERN)
     : findFirstMatch(cleanSegments, NON_WEB_SCOPE_PATTERN);
-  const openListSmell = allSmells.find((smell) => smell.category === "open_list");
   const isOnePageClaim =
     scopeResolutionMatch === null &&
     shorthandScope === null &&
@@ -1448,6 +1560,7 @@ export function runDeterministicFallback(
           !isNegatedOrSupersededMention(
             turnTextByNumber.get(m.turnNumber) ?? "",
             m.startOffset,
+            m.endOffset,
           ),
       )
       .at(-1) ??
@@ -1457,6 +1570,7 @@ export function runDeterministicFallback(
           !isNegatedOrSupersededMention(
             turnTextByNumber.get(m.turnNumber) ?? "",
             m.startOffset,
+            m.endOffset,
           ),
       )
       .at(-1) ??
@@ -1755,32 +1869,43 @@ export function runDeterministicFallback(
     }
   }
 
-  // Only flag open-ended list ("etc.") if not superseded by an explicit scope resolution on a newer turn
-  const openListTurn = openListSmell
-    ? (smellTurnById.get(openListSmell.id) ?? 1)
-    : 0;
-  const openListSuperseded =
-    resolvedScopeMatch !== null &&
-    resolvedScopeMatch.turnNumber > openListTurn;
+  // Flag open-ended lists ("etc.") and Hinglish catch-all delegations ("baaki sab aap dekh lena")
+  // when not superseded by an explicit scope resolution on a newer turn
+  const openListSmells = allSmells.filter(
+    (smell) => smell.category === "open_list",
+  );
+  for (const smell of openListSmells) {
+    const smellTurn = smellTurnById.get(smell.id) ?? 1;
+    const isCatchAllDelegation =
+      /baa?ki\s+sab|handle\s+everything\s+else/i.test(smell.phrase);
+    const smellSuperseded =
+      !isCatchAllDelegation &&
+      resolvedScopeMatch !== null &&
+      resolvedScopeMatch.turnNumber > smellTurn;
 
-  if (openListSmell && !openListSuperseded) {
-    rawItems.push({
-      id: nextId("open-list"),
-      title: `Open-ended scope list ("${openListSmell.phrase}")`,
-      category: "scope",
-      status: "unclear",
-      turnNumber: openListTurn,
-      summary: `Client ended requirements with "${openListSmell.phrase}", leaving additional features unspecified.`,
-      sourceQuote: openListSmell.phrase,
-      startOffset: openListSmell.startOffset,
-      endOffset: openListSmell.endOffset,
-      verifiedExactMatch: false,
-      entailmentVerdict: "partially_supported",
-      isImplicit: false,
-      riskReason: openListSmell.reason,
-      debtTier: 1,
-      earsCriterion: null,
-    });
+    if (!smellSuperseded) {
+      rawItems.push({
+        id: nextId(isCatchAllDelegation ? "catchall-delegation" : "open-list"),
+        title: isCatchAllDelegation
+          ? `Unbounded responsibility ("${smell.phrase}")`
+          : `Open-ended scope list ("${smell.phrase}")`,
+        category: isCatchAllDelegation ? "responsibility" : "scope",
+        status: "unclear",
+        turnNumber: smellTurn,
+        summary: isCatchAllDelegation
+          ? `Client used catch-all delegation "${smell.phrase}", leaving unstated scope and ownership open.`
+          : `Client ended requirements with "${smell.phrase}", leaving additional features unspecified.`,
+        sourceQuote: smell.phrase,
+        startOffset: smell.startOffset,
+        endOffset: smell.endOffset,
+        verifiedExactMatch: false,
+        entailmentVerdict: "partially_supported",
+        isImplicit: false,
+        riskReason: smell.reason,
+        debtTier: 1,
+        earsCriterion: null,
+      });
+    }
   }
 
   // Pre-detect responsibility clause so content-handoff dates ("supply copy by July 10") are never mistaken for project launch dates
@@ -1794,7 +1919,7 @@ export function runDeterministicFallback(
     (proseResponsibilityMatch === null ||
       shorthandResponsibility.turnNumber > proseResponsibilityMatch.turnNumber);
 
-  // 4. Timeline / Target Deadline (negation-aware so "(ignore Jan 25)" never overrides "Feb 10, 2027"!)
+  // 4. Timeline / Target Deadline (negation-aware so "(ignore Jan 25)" or "(Feb 5 is cancelled)" never overrides active date!)
   const explicitDeadlineMatch =
     findAllMatches(cleanSegments, EXPLICIT_DEADLINE_DATE_PATTERN)
       .filter(
@@ -1802,6 +1927,7 @@ export function runDeterministicFallback(
           !isNegatedOrSupersededMention(
             turnTextByNumber.get(candidate.turnNumber) ?? "",
             candidate.startOffset,
+            candidate.endOffset,
           ),
       )
       .at(-1) ?? null;
@@ -1810,7 +1936,13 @@ export function runDeterministicFallback(
     CONCRETE_DATE_PATTERN,
   ).filter((candidate) => {
     const turnText = turnTextByNumber.get(candidate.turnNumber) ?? "";
-    if (isNegatedOrSupersededMention(turnText, candidate.startOffset)) {
+    if (
+      isNegatedOrSupersededMention(
+        turnText,
+        candidate.startOffset,
+        candidate.endOffset,
+      )
+    ) {
       return false;
     }
     if (!proseResponsibilityMatch) return true;
@@ -1944,6 +2076,7 @@ export function runDeterministicFallback(
           !isNegatedOrSupersededMention(
             turnTextByNumber.get(candidate.turnNumber) ?? "",
             candidate.startOffset,
+            candidate.endOffset,
           ),
       )
       .at(-1) ?? null;
@@ -2199,8 +2332,14 @@ export function runDeterministicFallback(
     });
   }
 
-  // 9. Explicit Out-of-Scope Exclusions (already scanned above to drop superseded features)
+  // 9. Explicit Out-of-Scope Exclusions (deduplicated & cleaned of subjectless fragments)
+  const seenExclusionKeys = new Set<string>();
   for (const exclusion of exclusionMatches) {
+    if (isSubjectlessExclusionFragment(exclusion.quote)) continue;
+    const key = normalizeExclusionKey(exclusion.quote);
+    if (seenExclusionKeys.has(key)) continue;
+    seenExclusionKeys.add(key);
+
     rawItems.push({
       id: nextId("excluded"),
       title: "Out-of-scope exclusion",
@@ -2307,13 +2446,62 @@ export function runDeterministicFallback(
     });
   }
 
-  // 11. Escape Clauses, Weak Imperatives & Unachievable Absolutes (surface as Tier 2 unclear items so hedged/unverifiable promises never pass silently)
-  const obligationSmells = allSmells.filter(
-    (smell) =>
-      smell.category === "escape_clause" ||
-      smell.category === "weak_imperative" ||
-      smell.category === "absolute",
+  // 11. Escape Clauses, Weak Imperatives & Unachievable Absolutes (surface as Tier 2 unclear items,
+  //     suppressing any "maybe ..." clause whose subject was explicitly confirmed as Out of Scope)
+  const excludedTokenSet = new Set(
+    exclusionMatches
+      .flatMap((ex) =>
+        normalizeExclusionKey(ex.quote)
+          .split(/\s+/)
+          .filter((w) => w.length >= 3),
+      ),
   );
+  const obligationSmells = allSmells.filter((smell) => {
+    if (
+      smell.category !== "escape_clause" &&
+      smell.category !== "weak_imperative" &&
+      smell.category !== "absolute"
+    ) {
+      return false;
+    }
+    if (smell.category !== "absolute" && excludedTokenSet.size > 0) {
+      const smellTurn = smellTurnById.get(smell.id) ?? 1;
+      const turnText = turnTextByNumber.get(smellTurn) ?? "";
+      const before = turnText.slice(0, smell.startOffset);
+      const after = turnText.slice(smell.endOffset);
+      const clauseStart = Math.max(
+        before.lastIndexOf(","),
+        before.lastIndexOf(";"),
+        before.lastIndexOf("."),
+        before.lastIndexOf("!"),
+        before.lastIndexOf("?"),
+        before.lastIndexOf("\n"),
+      );
+      const nextDelims = [
+        after.indexOf(","),
+        after.indexOf(";"),
+        after.indexOf("."),
+        after.indexOf("!"),
+        after.indexOf("?"),
+        after.indexOf("\n"),
+      ].filter((idx) => idx !== -1);
+      const clauseEnd =
+        nextDelims.length > 0
+          ? smell.endOffset + Math.min(...nextDelims)
+          : turnText.length;
+      const clauseWords = turnText
+        .slice(clauseStart + 1, clauseEnd)
+        .toLowerCase()
+        .match(/\p{L}{3,}/gu) ?? [];
+      const resolvedByExclusion = clauseWords.some((w) =>
+        excludedTokenSet.has(w),
+      );
+      if (resolvedByExclusion) {
+        return false;
+      }
+    }
+    return true;
+  });
   if (obligationSmells.length > 0) {
     const firstObligation = obligationSmells[0]!;
     const phrases = Array.from(new Set(obligationSmells.map((s) => s.phrase)));
@@ -2352,9 +2540,13 @@ export function runDeterministicFallback(
 
   // Run shared deterministic same-turn contradiction guard (conflicting deadlines / conflicting budgets)
   const passBStartMs = getNowMs();
+  const detectedCurrency = detectConversationCurrency(
+    turns.map((turn) => turn.rawText).join("\n"),
+  );
   const initialQuestions = buildQuestions(
     verification.verifiedItems,
     isWebOrAppProject,
+    detectedCurrency,
   );
   const guarded = applySameTurnContradictionGuard(
     turns,
@@ -2393,21 +2585,27 @@ export function runDeterministicFallback(
         ? resolvedScopeDisplayValue
         : TO_BE_CONFIRMED,
     contentOwner: responsibilityDisplayValue ?? TO_BE_CONFIRMED,
-    budgetConstraint: budgetDisplayValue ?? TO_BE_CONFIRMED,
+    budgetConstraint:
+      guarded.reconciledBudgetValue ?? budgetDisplayValue ?? TO_BE_CONFIRMED,
     definitionOfDone: acceptanceDisplayValue ?? TO_BE_CONFIRMED,
     confirmedConstraints: confirmedConstraintQuotes,
     outOfScopeExclusions: exclusionMatches.map((entry) => entry.quote),
   };
 
-  const draftBrief = sanitizeDraftBrief(candidateBrief, finalItems);
+  const sanitizedBrief = sanitizeDraftBrief(candidateBrief, finalItems);
+  const rawChecklist = buildChecklist(finalItems, isWebOrAppProject);
+  const enforced = enforceBriefInvariants({
+    items: finalItems,
+    draftBrief: sanitizedBrief,
+    checklist: rawChecklist,
+    questions: guarded.questions,
+    turns,
+  });
 
   const latestTurnNumber = turns[turns.length - 1]?.turnNumber ?? 1;
-  const decisionDebt = calculateDecisionDebt(finalItems);
-  const checklist = buildChecklist(finalItems, isWebOrAppProject);
-  const questions = guarded.questions;
   const stateTransitions = computeStateTransitions(
     previousItems,
-    finalItems,
+    enforced.items,
     latestTurnNumber,
   );
 
@@ -2416,15 +2614,16 @@ export function runDeterministicFallback(
   const response: BriefAnalysisResponse = {
     turns,
     lintSmells: allSmells,
-    items: finalItems,
-    draftBrief,
-    checklist,
-    questions,
-    decisionDebt,
+    items: enforced.items,
+    draftBrief: enforced.draftBrief,
+    checklist: enforced.checklist,
+    questions: enforced.questions,
+    decisionDebt: enforced.decisionDebt,
     auditMetrics: {
       ...verification.auditMetrics,
-      totalConfirmed: finalItems.filter((i) => i.status === "confirmed").length,
-      verifiedQuotes: finalItems.filter((i) => i.verifiedExactMatch).length,
+      totalConfirmed: enforced.items.filter((i) => i.status === "confirmed")
+        .length,
+      verifiedQuotes: enforced.items.filter((i) => i.verifiedExactMatch).length,
     },
     stateTransitions,
     mode: "deterministic_fallback",

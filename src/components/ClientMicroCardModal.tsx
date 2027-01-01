@@ -97,7 +97,16 @@ const TIER_PILL: Readonly<
   },
 };
 
-function getAnswerPrefix(question: ClientQuestion): string {
+const TIMELINE_ANSWER_SIGNAL =
+  /\b(?:within\s+\d+|days?|weeks?|months?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|202\d|flexible|quarter|q[1-4]|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+
+const FEATURE_ANSWER_SIGNAL =
+  /\b(?:e-?commerce|checkout|mobile\s+app|sync|portal|login|blog|cms|booking|calendar|dashboard|form|landing\s+page|platform|module|mvp|pages?|screens?)\b/i;
+
+function getAnswerPrefix(
+  question: ClientQuestion,
+  answerText = "",
+): string {
   switch (question.id) {
     case "q-dod":
       return "Done means";
@@ -154,7 +163,22 @@ function getAnswerPrefix(question: ClientQuestion): string {
   ) {
     return "Visual style";
   }
-  if (lower.includes("page") || lower.includes("screen") || lower.includes("scope")) {
+  // Check scope/feature prioritization BEFORE "launch"/"deadline" so questions like
+  // "Which features must be included for the Friday launch?" prefix "Scope", NOT "Target launch"
+  if (
+    lower.includes("page") ||
+    lower.includes("screen") ||
+    lower.includes("scope") ||
+    lower.includes("feature") ||
+    lower.includes("module") ||
+    lower.includes("prioritiz") ||
+    lower.includes("deliverable") ||
+    lower.includes("must-have") ||
+    lower.includes("e-commerce") ||
+    lower.includes("checkout") ||
+    lower.includes("portal") ||
+    (lower.includes("include") && !lower.includes("date"))
+  ) {
     return "Scope";
   }
   if (
@@ -163,6 +187,14 @@ function getAnswerPrefix(question: ClientQuestion): string {
     lower.includes("deadline") ||
     lower.includes("timeline")
   ) {
+    // Guard: if the chosen answer clearly describes features/scope rather than a date/duration, prefix "Scope"
+    if (
+      answerText.trim().length > 0 &&
+      FEATURE_ANSWER_SIGNAL.test(answerText) &&
+      !TIMELINE_ANSWER_SIGNAL.test(answerText)
+    ) {
+      return "Scope";
+    }
     return "Target launch";
   }
   return question.question.replace(/\?+$/, "").trim();
@@ -191,8 +223,9 @@ export function compileMicroCardAnswers(
     }
 
     if (parts.length > 0) {
-      const prefix = getAnswerPrefix(question);
-      sentences.push(`${prefix}: ${parts.join(" — ")}.`);
+      const joined = parts.join(" — ");
+      const prefix = getAnswerPrefix(question, joined);
+      sentences.push(`${prefix}: ${joined}.`);
     }
   }
 

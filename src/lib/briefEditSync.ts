@@ -3,6 +3,7 @@ import {
   inferDefaultDebtTier,
   OPEN_DEBT_STATUSES,
 } from "@/lib/decisionDebt";
+import { enforceBriefInvariants } from "@/lib/enforceInvariants";
 import {
   TO_BE_CONFIRMED,
   type BriefAnalysisResponse,
@@ -389,27 +390,41 @@ export function reconcileHumanEditsAfterFollowUp(params: {
     }
   }
 
-  // 3. Preserve manually added constraints & exclusions not present in fresh extraction
-  const mergedConstraints = Array.from(
-    new Set([
-      ...workingAnalysis.draftBrief.confirmedConstraints,
-      ...priorAnalysis.draftBrief.confirmedConstraints,
-    ]),
-  );
-  const mergedExclusions = Array.from(
-    new Set([
-      ...workingAnalysis.draftBrief.outOfScopeExclusions,
-      ...priorAnalysis.draftBrief.outOfScopeExclusions,
-    ]),
-  );
+  // 3. Preserve manually added constraints & exclusions, then run final brief invariants
+  //    so stale deadlines, case/near-duplicate exclusions, and leaked NO-exclusions are never resurrected
+  const mergedConstraints = [
+    ...workingAnalysis.draftBrief.confirmedConstraints,
+    ...priorAnalysis.draftBrief.confirmedConstraints,
+  ];
+  const mergedExclusions = [
+    ...workingAnalysis.draftBrief.outOfScopeExclusions,
+    ...priorAnalysis.draftBrief.outOfScopeExclusions,
+  ];
 
-  workingAnalysis = {
-    ...workingAnalysis,
-    checklist: mergedChecklist,
+  const enforced = enforceBriefInvariants({
+    items: workingAnalysis.items,
     draftBrief: {
       ...workingAnalysis.draftBrief,
       confirmedConstraints: mergedConstraints,
       outOfScopeExclusions: mergedExclusions,
+    },
+    checklist: mergedChecklist,
+    questions: workingAnalysis.questions,
+    turns: workingAnalysis.turns,
+  });
+
+  workingAnalysis = {
+    ...workingAnalysis,
+    items: enforced.items,
+    checklist: enforced.checklist,
+    questions: enforced.questions,
+    decisionDebt: enforced.decisionDebt,
+    draftBrief: enforced.draftBrief,
+    auditMetrics: {
+      ...workingAnalysis.auditMetrics,
+      totalConfirmed: enforced.items.filter((i) => i.status === "confirmed")
+        .length,
+      verifiedQuotes: enforced.items.filter((i) => i.verifiedExactMatch).length,
     },
   };
 

@@ -376,8 +376,7 @@ export function SourceMessagePane({
                     </span>
                   </div>
                   <p className="mt-1 text-red-800/90">
-                    Prompt-injection directive detected in client text — treated
-                    strictly as untrusted data and blocked from confirming
+                    Treated as untrusted text and blocked from confirming
                     requirements.
                   </p>
                 </div>
@@ -393,6 +392,9 @@ export function SourceMessagePane({
           const piiMasked =
             turn.maskedText !== turn.rawText ||
             turn.rawText.includes("[REDACTED_");
+          const activeSpanInTurn =
+            segments.find((seg) => seg.type === "mark" && seg.span?.isActive)
+              ?.span ?? null;
 
           return (
             <motion.div
@@ -411,7 +413,7 @@ export function SourceMessagePane({
                 elevated
                 className="overflow-visible"
               >
-                <div className="flex items-center justify-between gap-2 rounded-t-[calc(1rem-1px)] border-b border-border-subtle/85 bg-gradient-to-b from-canvas/90 to-canvas/65 px-5 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-[calc(1rem-1px)] border-b border-border-subtle/85 bg-gradient-to-b from-canvas/90 to-canvas/65 px-5 py-2.5">
                   <div className="flex items-center gap-2.5">
                     <span className="inline-flex items-center justify-center rounded-md border border-obsidian/12 bg-white/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider text-ink-primary shadow-[0_1px_2px_rgba(20,21,23,0.05),inset_0_1px_0_rgba(255,255,255,0.95)]">
                       {String(turn.turnNumber).padStart(2, "0")}
@@ -420,7 +422,41 @@ export function SourceMessagePane({
                       {getTurnHeading(turn.turnNumber)}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <AnimatePresence mode="wait">
+                      {activeSpanInTurn && (
+                        <motion.span
+                          key={`offset-pill-${activeSpanInTurn.key}-${scrollSignal}`}
+                          aria-hidden="true"
+                          initial={{
+                            opacity: 0,
+                            scale: prefersReducedMotion ? 1 : 0.92,
+                          }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{
+                            opacity: 0,
+                            scale: prefersReducedMotion ? 1 : 0.94,
+                          }}
+                          transition={
+                            prefersReducedMotion
+                              ? { duration: 0.01 }
+                              : EDITORIAL_SPRING
+                          }
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-white/18 bg-[#141517]/92 px-2 py-0.5 font-mono text-[10px] font-medium leading-4 text-white shadow-[0_6px_18px_-6px_rgba(20,21,23,0.75),inset_0_1px_0.5px_rgba(255,255,255,0.28)]"
+                        >
+                          <span
+                            className={cn(
+                              "h-1.5 w-1.5 shrink-0 rounded-full",
+                              ACTIVE_DOT_BY_STATUS[activeSpanInTurn.status],
+                            )}
+                          />
+                          <span className="tabular-nums">
+                            chars {activeSpanInTurn.startOffset}–
+                            {activeSpanInTurn.endOffset}
+                          </span>
+                        </motion.span>
+                      )}
+                    </AnimatePresence>
                     {piiMasked && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-confirmed-border bg-confirmed-bg/90 px-2 py-0.5 font-mono text-[10px] font-medium text-confirmed-text">
                         <Lock className="h-2.5 w-2.5" aria-hidden="true" />
@@ -433,7 +469,7 @@ export function SourceMessagePane({
                   </div>
                 </div>
 
-                <div className="whitespace-pre-wrap break-words px-5 pb-6 pt-8 font-mono text-[13px] leading-7 text-ink-secondary">
+                <div className="whitespace-pre-wrap break-words px-5 pb-6 pt-5 font-mono text-[13px] leading-7 text-ink-secondary">
                   {segments.map((segment, index) => {
                     if (segment.type === "plain" || !segment.span) {
                       return <span key={`plain-${index}`}>{segment.text}</span>;
@@ -482,41 +518,6 @@ export function SourceMessagePane({
                         className={markClass}
                       >
                         {segment.text}
-                        <AnimatePresence>
-                          {span.isActive && (
-                            <motion.span
-                              key={`offset-pill-${span.key}-${scrollSignal}`}
-                              aria-hidden="true"
-                              initial={{
-                                opacity: 0,
-                                y: prefersReducedMotion ? 0 : 4,
-                                scale: prefersReducedMotion ? 1 : 0.92,
-                              }}
-                              animate={{ opacity: 1, y: 0, scale: 1 }}
-                              exit={{
-                                opacity: 0,
-                                y: prefersReducedMotion ? 0 : 2,
-                                scale: prefersReducedMotion ? 1 : 0.94,
-                              }}
-                              transition={
-                                prefersReducedMotion
-                                  ? { duration: 0.01 }
-                                  : EDITORIAL_SPRING
-                              }
-                              className="pointer-events-none absolute -top-7 left-1/2 z-30 inline-flex max-w-[calc(100vw-3rem)] -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/18 bg-[#141517]/92 px-2 py-0.5 font-mono text-[10px] font-medium leading-4 text-white shadow-[0_6px_18px_-6px_rgba(20,21,23,0.75),inset_0_1px_0.5px_rgba(255,255,255,0.28)] backdrop-blur-md"
-                            >
-                              <span
-                                className={cn(
-                                  "h-1.5 w-1.5 shrink-0 rounded-full",
-                                  ACTIVE_DOT_BY_STATUS[span.status],
-                                )}
-                              />
-                              <span className="truncate tabular-nums">
-                                chars {span.startOffset}–{span.endOffset}
-                              </span>
-                            </motion.span>
-                          )}
-                        </AnimatePresence>
                       </mark>
                     );
                   })}

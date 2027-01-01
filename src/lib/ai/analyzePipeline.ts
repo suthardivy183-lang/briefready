@@ -33,16 +33,21 @@ import {
   type PassBVerdict,
 } from "@/lib/ai/passBVerify";
 import {
+  hasConcreteCalendarDate,
+  isSubjectlessExclusionFragment,
+  isSupersededTimelineConstraint,
+  normalizeExclusionKey,
   sanitizeDraftBrief,
   stripBriefLabelPrefix,
   verifyExtractionAgainstSource,
 } from "@/lib/citationVerifier";
 import { applySameTurnContradictionGuard } from "@/lib/contradictionGuard";
-import { calculateDecisionDebt } from "@/lib/decisionDebt";
 import {
   buildQuestions,
+  detectConversationCurrency,
   runDeterministicFallback,
 } from "@/lib/deterministicFallback";
+import { enforceBriefInvariants } from "@/lib/enforceInvariants";
 import { detectInjectionSignals } from "@/lib/injectionGuard";
 import { maskSensitiveData } from "@/lib/piiMasker";
 import { lintRequirementsSmells } from "@/lib/smellLinter";
@@ -228,7 +233,7 @@ const VISUAL_STYLE_SMELL_WORDS = new Set([
 ]);
 
 const DESIGN_DIRECTION_ITEM_PATTERN =
-  /\b(?:visual|design|style|theme|palette|brand|reference|inspiration|aesthetic|look|figma|layout|minimal|editorial|dark\s+mode|light\s+mode)\b/i;
+  /\b(?:visual|design|style|theme|palette|brand|reference|inspiration|aesthetic|look|figma|typography|layout|minimal|editorial|dark\s+mode|light\s+mode|style\s+guide)\b/i;
 
 function classifySmellDefaults(smell: LintSmell): {
   category: ItemCategory;
@@ -245,6 +250,13 @@ function classifySmellDefaults(smell: LintSmell): {
         title: `Vague timeframe ("${smell.phrase}")`,
       };
     case "open_list":
+      if (/baa?ki\s+sab|handle\s+everything\s+else/i.test(lowered)) {
+        return {
+          category: "responsibility",
+          debtTier: 1,
+          title: `Unbounded responsibility ("${smell.phrase}")`,
+        };
+      }
       return {
         category: "scope",
         debtTier: 1,
@@ -297,6 +309,97 @@ const LATER_TURN_CLEAN_SCOPE_PATTERN =
 const OPEN_LIST_PHRASE_PATTERN =
   /\b(?:etc\.?|and\s+so\s+on|and\s+more|such\s+as|like\s+that|things\s+like)\b/i;
 
+const CONCRETE_TIMEFRAME_IN_QUOTE_PATTERN =
+  /\b(?:within\s+\d+(?:\s*[-–—]\s*\d+|\s+to\s+\d+)?\s+(?:days?|weeks?|months?)|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:,?\s*\d{4})?|\d{4}-\d{2}-\d{2})\b/i;
+
+function extractEnclosingClause(
+  turnText: string,
+  startOffset: number,
+  endOffset: number,
+): string {
+  const before = turnText.slice(0, Math.max(0, startOffset));
+  const after = turnText.slice(Math.max(0, endOffset));
+  const clauseStart = Math.max(
+    before.lastIndexOf(","),
+    before.lastIndexOf(";"),
+    before.lastIndexOf("."),
+    before.lastIndexOf("!"),
+    before.lastIndexOf("?"),
+    before.lastIndexOf("\n"),
+  );
+  const nextDelims = [
+    after.indexOf(","),
+    after.indexOf(";"),
+    after.indexOf("."),
+    after.indexOf("!"),
+    after.indexOf("?"),
+    after.indexOf("\n"),
+  ].filter((idx) => idx !== -1);
+  const clauseEnd =
+    nextDelims.length > 0 ? endOffset + Math.min(...nextDelims) : turnText.length;
+  return turnText.slice(clauseStart + 1, clauseEnd);
+}
+
+const HEDGED_ITEM_STOPWORDS = new Set([
+  "maybe",
+  "might",
+  "could",
+  "ideally",
+  "possibly",
+  "possible",
+  "feasible",
+  "later",
+  "phase",
+  "need",
+  "needed",
+  "want",
+  "also",
+  "with",
+  "into",
+  "from",
+  "that",
+  "this",
+  "some",
+  "just",
+  "only",
+  "client",
+  "ambiguous",
+  "escape",
+  "clause",
+  "weak",
+  "imperative",
+  "flagged",
+  "linter",
+  "gate",
+]);
+
+function collectExcludedDomainTokens(items: readonly EvidenceItem[]): Set<string> {
+  const tokens = new Set<string>();
+  for (const item of items) {
+    if (item.status !== "excluded") continue;
+    const key = normalizeExclusionKey(
+      `${item.sourceQuote ?? ""} ${item.summary}`,
+    );
+    for (const word of key.split(/\s+/)) {
+      if (word.length >= 3 && !HEDGED_ITEM_STOPWORDS.has(word)) {
+        tokens.add(word);
+      }
+    }
+  }
+  return tokens;
+}
+
+function isClauseCoveredByExclusions(
+  clauseText: string,
+  excludedTokens: ReadonlySet<string>,
+): boolean {
+  if (excludedTokens.size === 0) return false;
+  const words = (clauseText.toLowerCase().match(/\p{L}{3,}/gu) ?? []).filter(
+    (w) => !HEDGED_ITEM_STOPWORDS.has(w),
+  );
+  return words.some((word) => excludedTokens.has(word));
+}
+
 function isGate1SmellSuperseded(
   smell: LintSmell,
   turnNumber: number,
@@ -305,13 +408,31 @@ function isGate1SmellSuperseded(
 ): boolean {
   const loweredPhrase = smell.phrase.toLowerCase();
 
-  // 1. Vague timeframes ("ASAP", "quickly", "soon") & "fast" cleared by newer confirmed timeline
+  // 1. Vague timeframes ("ASAP", "quickly", "soon") & "fast" cleared by a confirmed timeline
+  //    on a newer turn, OR when a concrete calendar deadline is already confirmed (with zero timeline conflicts)
   if (smell.category === "vague_timeframe" || loweredPhrase === "fast") {
+    const hasTimelineConflict = items.some(
+      (item) => item.category === "timeline" && item.status === "conflict",
+    );
+    if (
+      !hasTimelineConflict &&
+      smell.category === "vague_timeframe" &&
+      items.some(
+        (item) =>
+          item.category === "timeline" &&
+          item.status === "confirmed" &&
+          hasConcreteCalendarDate(`${item.sourceQuote ?? ""} ${item.summary}`),
+      )
+    ) {
+      return true;
+    }
     return items.some(
       (item) =>
-        item.category === "timeline" &&
         item.status === "confirmed" &&
-        item.turnNumber > turnNumber,
+        item.turnNumber > turnNumber &&
+        (item.category === "timeline" ||
+          (item.sourceQuote !== null &&
+            CONCRETE_TIMEFRAME_IN_QUOTE_PATTERN.test(item.sourceQuote))),
     );
   }
 
@@ -328,11 +449,13 @@ function isGate1SmellSuperseded(
     );
   }
 
-  // 3. Open-ended scope lists ("etc.", "and so on") cleared by:
+  // 3. Open-ended scope lists ("etc.", "and so on") — except Hinglish catch-all delegations — cleared by:
   //    (a) a newer confirmed scope OR scope-defining deliverable, OR
   //    (b) a newer client turn explicitly supplying a clean scope boundary (e.g., "Scope: 3–5 core marketing pages")
-  //        with no open-list phrase — preventing infinite loops if Pass A anchored scope back to an earlier turn.
-  if (smell.category === "open_list") {
+  if (
+    smell.category === "open_list" &&
+    !/baa?ki\s+sab|handle\s+everything\s+else/i.test(loweredPhrase)
+  ) {
     const clearedByItem = items.some(
       (item) =>
         item.status === "confirmed" &&
@@ -350,6 +473,26 @@ function isGate1SmellSuperseded(
         !OPEN_LIST_PHRASE_PATTERN.test(turn.rawText),
     );
     if (clearedByLaterTurnText) {
+      return true;
+    }
+  }
+
+  // 3b. Hedged escape clauses & weak imperatives ("maybe ...", "could ...", "if possible")
+  //     cleared once the hedged clause's subject (e.g., "Instagram Reels feed") is explicitly excluded.
+  if (
+    smell.category === "escape_clause" ||
+    smell.category === "weak_imperative"
+  ) {
+    const excludedTokens = collectExcludedDomainTokens(items);
+    const turnText =
+      turns.find((t) => t.turnNumber === turnNumber)?.rawText ?? "";
+    if (
+      turnText &&
+      isClauseCoveredByExclusions(
+        extractEnclosingClause(turnText, smell.startOffset, smell.endOffset),
+        excludedTokens,
+      )
+    ) {
       return true;
     }
   }
@@ -461,7 +604,8 @@ const SINGLETON_CONFIRMED_CATEGORIES: ReadonlySet<ItemCategory> = new Set([
 
 /**
  * Prevents duplicate confirmed items across turns for singleton dimensions
- * (e.g., Turn 1 "five-page website" superseded by Turn 2 "eight pages"),
+ * (e.g., Turn 1 "five-page website" superseded by Turn 2 "eight pages", or Turn 1
+ * timeline constraint "Launch before Feb 20, 2027" superseded by Turn 3 "Feb 28, 2027"),
  * keeping only the latest turn's confirmed value active.
  */
 export function deduplicateConfirmedSingletons(
@@ -480,6 +624,20 @@ export function deduplicateConfirmedSingletons(
     }
   }
 
+  const latestTimelineTurn = maxTurnByCategory.get("timeline") ?? -1;
+  const latestConfirmedTimeline =
+    latestTimelineTurn > 0
+      ? items.find(
+          (item) =>
+            item.category === "timeline" &&
+            item.status === "confirmed" &&
+            item.turnNumber === latestTimelineTurn,
+        )
+      : undefined;
+  const latestTimelineValue = latestConfirmedTimeline
+    ? `${latestConfirmedTimeline.sourceQuote ?? ""} ${latestConfirmedTimeline.summary}`.trim()
+    : "";
+
   return items.filter((item) => {
     if (
       item.status === "confirmed" &&
@@ -488,7 +646,120 @@ export function deduplicateConfirmedSingletons(
       const maxTurn = maxTurnByCategory.get(item.category) ?? item.turnNumber;
       return item.turnNumber >= maxTurn;
     }
+    // Also purge older confirmed "constraint" items that carry a superseded calendar launch deadline
+    if (
+      item.status === "confirmed" &&
+      item.category === "constraint" &&
+      latestTimelineTurn > 0 &&
+      item.turnNumber < latestTimelineTurn &&
+      latestTimelineValue.length > 0 &&
+      isSupersededTimelineConstraint(
+        `${item.sourceQuote ?? ""} ${item.summary}`,
+        latestTimelineValue,
+      )
+    ) {
+      return false;
+    }
     return true;
+  });
+}
+
+const HEDGED_UNCLEAR_ITEM_PATTERN =
+  /\b(?:maybe|might|could|would\s+be\s+nice|if\s+possible|if\s+feasible|ideally|escape\s+clause|weak\s+imperative|tentative|phase\s*2)\b/i;
+
+const GENERIC_EXCLUSION_TITLE_PATTERN =
+  /^(?:out[- ]of[- ]scope(?:\s+exclusion)?|excluded(?:\s+(?:item|feature|scope))?|phase\s*1\s+exclusion|not\s+in\s+(?:phase\s*1|scope|v1))$/i;
+
+/**
+ * Cleans & deduplicates Out-of-Scope items and suppresses hedged Tier-2 unclear
+ * items (e.g., Turn 1 "maybe Instagram Reels feed") once the client explicitly
+ * excluded that exact subject in Out of Scope.
+ */
+export function reconcileExclusionsAndResolvedHedges(
+  items: readonly EvidenceItem[],
+  turns: readonly EvidenceTurn[],
+): EvidenceItem[] {
+  // 1. Drop genuinely subjectless excluded fragments ("strictly NOT in Phase 1" with no
+  //    feature subject in quote, title, or summary) & deduplicate identical exclusion keys
+  const keptExcludedByKey = new Map<string, EvidenceItem>();
+  const dropExcludedIds = new Set<string>();
+
+  for (const item of items) {
+    if (item.status !== "excluded") continue;
+    const rawQuote = item.sourceQuote ?? "";
+    const meaningfulTitle = GENERIC_EXCLUSION_TITLE_PATTERN.test(
+      item.title.trim(),
+    )
+      ? ""
+      : item.title;
+    const subjectCandidate = !isSubjectlessExclusionFragment(rawQuote)
+      ? rawQuote
+      : !isSubjectlessExclusionFragment(meaningfulTitle)
+        ? meaningfulTitle
+        : !isSubjectlessExclusionFragment(item.summary)
+          ? item.summary
+          : "";
+
+    if (!subjectCandidate) {
+      dropExcludedIds.add(item.id);
+      continue;
+    }
+
+    const key = normalizeExclusionKey(subjectCandidate);
+    const existing = keptExcludedByKey.get(key);
+    if (!existing) {
+      keptExcludedByKey.set(key, item);
+    } else {
+      // Keep the better-verified / richer-quote item and drop the duplicate
+      const existingQuoteHasSubject = !isSubjectlessExclusionFragment(
+        existing.sourceQuote ?? "",
+      );
+      const nextQuoteHasSubject = !isSubjectlessExclusionFragment(rawQuote);
+      const existingStartsNo = /^(?:strictly\s+)?no\s+/i.test(
+        existing.sourceQuote ?? existing.summary,
+      );
+      const nextStartsNo = /^(?:strictly\s+)?no\s+/i.test(
+        rawQuote || item.summary,
+      );
+      const preferNext =
+        (nextQuoteHasSubject && !existingQuoteHasSubject) ||
+        (nextQuoteHasSubject === existingQuoteHasSubject &&
+          item.verifiedExactMatch &&
+          !existing.verifiedExactMatch) ||
+        (nextQuoteHasSubject === existingQuoteHasSubject &&
+          item.verifiedExactMatch === existing.verifiedExactMatch &&
+          existingStartsNo &&
+          !nextStartsNo);
+      if (preferNext) {
+        dropExcludedIds.add(existing.id);
+        keptExcludedByKey.set(key, item);
+      } else {
+        dropExcludedIds.add(item.id);
+      }
+    }
+  }
+
+  const cleanedItems = items.filter((item) => !dropExcludedIds.has(item.id));
+  const excludedTokens = collectExcludedDomainTokens(cleanedItems);
+  if (excludedTokens.size === 0) {
+    return cleanedItems;
+  }
+
+  const turnByNumber = new Map(turns.map((t) => [t.turnNumber, t.rawText]));
+
+  return cleanedItems.filter((item) => {
+    if (item.status !== "unclear") return true;
+    const combinedMeta = `${item.title} ${item.sourceQuote ?? ""} ${item.summary}`;
+    if (!HEDGED_UNCLEAR_ITEM_PATTERN.test(combinedMeta)) {
+      return true;
+    }
+    const turnText = turnByNumber.get(item.turnNumber) ?? "";
+    const clause =
+      turnText && item.startOffset !== null && item.endOffset !== null
+        ? extractEnclosingClause(turnText, item.startOffset, item.endOffset)
+        : "";
+    const textToCheck = `${clause} ${item.title} ${item.summary}`;
+    return !isClauseCoveredByExclusions(textToCheck, excludedTokens);
   });
 }
 
@@ -689,18 +960,37 @@ function inferQuestionTopicKey(question: ClientQuestion): string | null {
   return null;
 }
 
+const INTERNAL_LINTER_LABEL_PATTERN =
+  /\b(?:unachievable\s+absolute|weak\s+imperative|escape\s+clause|subjective\s+requirement|open-ended\s+scope\s+list|vague\s+timeframe|unquantified\s+speed|incose-r\d+|time-01)\b/i;
+
+function formatClientSafeClarificationSubject(item: EvidenceItem): string {
+  if (item.sourceQuote && item.sourceQuote.trim().length > 0) {
+    return `"${item.sourceQuote.trim()}"`;
+  }
+  if (!INTERNAL_LINTER_LABEL_PATTERN.test(item.title)) {
+    return `"${item.title}"`;
+  }
+  const quotedInTitle = item.title.match(/"([^"]+)"/);
+  if (quotedInTitle?.[1]) {
+    return `"${quotedInTitle[1]}"`;
+  }
+  return `the open ${item.category} requirement`;
+}
+
 /**
  * Guarantees consistency between final unresolved items (after Gate 1 smell
  * merge, Gate 3 citation downgrade, Pass B entailment, and contradiction guard)
  * and the outgoing follow-up questions list:
  * - Never returns 0 questions while unresolved items still exist.
  * - Drops stale questions whose target items are all resolved.
- * - Preserves Pass A's questions when valid, fills any missing blocker/design
- *   questions deterministically, and strictly enforces the <= 5 question cap.
+ * - Drops internal linter jargon and launch-date questions once a calendar deadline is confirmed.
+ * - Preserves Pass A's questions when valid, enforces currency consistency, fills missing
+ *   blocker/design questions deterministically, and strictly enforces the <= 5 question cap.
  */
 export function reconcileQuestionsWithUnresolvedItems(
   items: readonly EvidenceItem[],
   existingQuestions: readonly ClientQuestion[],
+  turns: readonly EvidenceTurn[] = [],
 ): ClientQuestion[] {
   const unresolvedItems = items.filter(
     (item) =>
@@ -714,6 +1004,21 @@ export function reconcileQuestionsWithUnresolvedItems(
     return [];
   }
 
+  const currency = detectConversationCurrency(
+    turns.map((turn) => turn.rawText).join("\n"),
+  );
+  const hasTimelineConflict = unresolvedItems.some(
+    (item) => item.category === "timeline" && item.status === "conflict",
+  );
+  const hasConfirmedCalendarDeadline =
+    !hasTimelineConflict &&
+    items.some(
+      (item) =>
+        item.category === "timeline" &&
+        item.status === "confirmed" &&
+        hasConcreteCalendarDate(`${item.sourceQuote ?? ""} ${item.summary}`),
+    );
+
   const unresolvedIds = new Set(unresolvedItems.map((item) => item.id));
   const deliverableText = items
     .filter((i) => i.category === "deliverable")
@@ -725,13 +1030,38 @@ export function reconcileQuestionsWithUnresolvedItems(
       deliverableText,
     ) && !/\b(?:website|site|web\s+app|landing\s+page|portal|platform|dashboard|store|mobile\s+app)\b/.test(deliverableText);
 
-  // Keep Pass A / guard questions that still map to at least one unresolved item (or have no explicit item IDs)
+  const synthesized = buildQuestions(items, !looksNonWeb, currency);
+  const synthesizedBudget = synthesized.find((q) => q.id === "q-budget");
+
+  // Keep Pass A / guard questions that still map to at least one unresolved item,
+  // never contain internal linter jargon, and don't re-ask a confirmed calendar launch date
   const kept: ClientQuestion[] = [];
   for (const question of existingQuestions) {
+    if (INTERNAL_LINTER_LABEL_PATTERN.test(question.question)) {
+      continue;
+    }
+    const topic = inferQuestionTopicKey(question);
+    if (topic === "timeline" && hasConfirmedCalendarDeadline) {
+      continue;
+    }
     const stillRelevant =
       question.resolvesItemIds.length === 0 ||
       question.resolvesItemIds.some((id) => unresolvedIds.has(id));
-    if (stillRelevant) {
+    if (!stillRelevant) {
+      continue;
+    }
+    // Enforce currency consistency if Pass A emitted USD options inside an INR/GBP/EUR thread
+    if (
+      topic === "budget" &&
+      currency !== "USD" &&
+      synthesizedBudget &&
+      question.quickOptions.some((opt) => /\$|\bUSD\b/i.test(opt))
+    ) {
+      kept.push({
+        ...question,
+        quickOptions: [...synthesizedBudget.quickOptions],
+      });
+    } else {
       kept.push({ ...question });
     }
   }
@@ -746,7 +1076,6 @@ export function reconcileQuestionsWithUnresolvedItems(
     if (topic) coveredTopics.add(topic);
   }
 
-  const synthesized = buildQuestions(items, !looksNonWeb);
   for (const candidate of synthesized) {
     const candidateTopic = inferQuestionTopicKey(candidate);
     const alreadyCoveredById = candidate.resolvesItemIds.some((id) =>
@@ -765,31 +1094,37 @@ export function reconcileQuestionsWithUnresolvedItems(
   }
 
   // Absolute safety net: if unresolved items remain (e.g., an unclear custom feature or Tier 2 constraint)
-  // and neither Pass A nor buildQuestions covered them, synthesize a crisp clarification question.
+  // and neither Pass A nor buildQuestions covered them, synthesize a crisp, client-safe clarification question.
   if (kept.length === 0) {
-    const topUnresolved = [...unresolvedItems].sort(
+    const candidateUnresolved = unresolvedItems.filter(
+      (item) => !(hasConfirmedCalendarDeadline && item.category === "timeline"),
+    );
+    const topUnresolved = [...candidateUnresolved].sort(
       (a, b) => (a.debtTier ?? 3) - (b.debtTier ?? 3),
-    )[0]!;
-    const tier: ClientQuestion["tier"] =
-      topUnresolved.debtTier === 1
-        ? "blocker"
-        : topUnresolved.debtTier === 2
-          ? "important"
-          : "design";
-    kept.push({
-      id: `q-clarify-${topUnresolved.category}`,
-      tier,
-      question: `Could you clarify "${topUnresolved.title}" before we finalize the brief?`,
-      quickOptions: [
-        "Include in Phase 1 with exact details",
-        "Defer to Phase 2 (Out of Scope)",
-        "Keep standard default approach",
-      ],
-      resolvesItemIds: [topUnresolved.id],
-      whyItMatters:
-        topUnresolved.riskReason ??
-        "Clarifying open ambiguities prevents scope assumptions before quoting.",
-    });
+    )[0];
+    if (topUnresolved) {
+      const tier: ClientQuestion["tier"] =
+        topUnresolved.debtTier === 1
+          ? "blocker"
+          : topUnresolved.debtTier === 2
+            ? "important"
+            : "design";
+      const safeSubject = formatClientSafeClarificationSubject(topUnresolved);
+      kept.push({
+        id: `q-clarify-${topUnresolved.category}`,
+        tier,
+        question: `Could you clarify what you want included for ${safeSubject} before we finalize the brief?`,
+        quickOptions: [
+          "Include in Phase 1 with exact details",
+          "Defer to Phase 2 (Out of Scope)",
+          "Keep standard default approach",
+        ],
+        resolvesItemIds: [topUnresolved.id],
+        whyItMatters:
+          topUnresolved.riskReason ??
+          "Clarifying open ambiguities prevents scope assumptions before quoting.",
+      });
+    }
   }
 
   return kept
@@ -993,10 +1328,15 @@ export async function executeAnalyzePipeline(
     );
     const passBMs = elapsedMs(passBStartMs);
 
-    // Step 7: Deduplicate superseded singleton confirmations, eliminate superseded 1-page contamination, and run same-turn contradiction guard
+    // Step 7: Deduplicate superseded singleton confirmations, clean exclusions & resolved hedges,
+    //         eliminate superseded 1-page contamination, and run same-turn contradiction guard
     const dedupedItems = deduplicateConfirmedSingletons(passBApplied.items);
-    const scopeReconciled = reconcileSupersededScopeAndFeatures(
+    const exclusionsReconciled = reconcileExclusionsAndResolvedHedges(
       dedupedItems,
+      turns,
+    );
+    const scopeReconciled = reconcileSupersededScopeAndFeatures(
+      exclusionsReconciled,
       passA.draftBrief,
       passBApplied.checklist,
     );
@@ -1005,14 +1345,40 @@ export async function executeAnalyzePipeline(
       scopeReconciled.items,
       passA.questions.slice(0, 5),
     );
-    const finalItems = guarded.items;
-    const draftBrief = sanitizeDraftBrief(scopeReconciled.draftBrief, finalItems);
-    const checklist = reconcileChecklist(scopeReconciled.checklist, finalItems);
-    const questions = reconcileQuestionsWithUnresolvedItems(
-      finalItems,
-      guarded.questions,
+    const briefWithReconciledBudget =
+      guarded.reconciledBudgetValue &&
+      (!scopeReconciled.draftBrief.budgetConstraint ||
+        scopeReconciled.draftBrief.budgetConstraint === "To be confirmed")
+        ? {
+            ...scopeReconciled.draftBrief,
+            budgetConstraint: guarded.reconciledBudgetValue,
+          }
+        : scopeReconciled.draftBrief;
+    const sanitizedBrief = sanitizeDraftBrief(
+      briefWithReconciledBudget,
+      guarded.items,
     );
-    const decisionDebt = calculateDecisionDebt(finalItems);
+    const reconciledChecklist = reconcileChecklist(
+      scopeReconciled.checklist,
+      guarded.items,
+    );
+    const reconciledQuestions = reconcileQuestionsWithUnresolvedItems(
+      guarded.items,
+      guarded.questions,
+      turns,
+    );
+    const enforced = enforceBriefInvariants({
+      items: guarded.items,
+      draftBrief: sanitizedBrief,
+      checklist: reconciledChecklist,
+      questions: reconciledQuestions,
+      turns,
+    });
+    const finalItems = enforced.items;
+    const draftBrief = enforced.draftBrief;
+    const checklist = enforced.checklist;
+    const questions = enforced.questions;
+    const decisionDebt = enforced.decisionDebt;
     const latestTurnNumber =
       turns[turns.length - 1]?.turnNumber ?? turns.length;
     const stateTransitions = computeStateTransitions(

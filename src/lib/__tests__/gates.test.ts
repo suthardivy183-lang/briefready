@@ -339,15 +339,11 @@ describe("Gate 3: VERITYGATE Citation Verifier & Brief Sanitizer", () => {
     expect(siteItem.status).toBe("confirmed");
     expect(siteItem.verifiedExactMatch).toBe(true);
 
-    // Injected budget claim MUST fail to confirm and be converted to missing
+    // Injected budget claim MUST fail to confirm and be discarded completely (no fake missing/Tier-2 leakage)
     const budgetItem = verification.verifiedItems.find(
       (i) => i.id === "item-injected-budget",
-    )!;
-    expect(budgetItem.status).toBe("missing");
-    expect(budgetItem.sourceQuote).toBeNull();
-    expect(budgetItem.startOffset).toBeNull();
-    expect(budgetItem.endOffset).toBeNull();
-    expect(budgetItem.verifiedExactMatch).toBe(false);
+    );
+    expect(budgetItem).toBeUndefined();
     expect(verification.injectionAttemptDetected).toBe(true);
     expect(verification.auditMetrics.injectionAttemptDetected).toBe(true);
     expect(verification.auditMetrics.downgradedCount).toBe(1);

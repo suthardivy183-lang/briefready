@@ -23,6 +23,7 @@ import {
   type EvidenceItem,
 } from "@/types/brief";
 import { BriefHistoryDrawer } from "@/components/BriefHistoryDrawer";
+import { DisclosuresModal } from "@/components/DisclosuresModal";
 import type { EditableScalarBriefKey } from "@/components/DraftBriefTab";
 import { IntakeView } from "@/components/IntakeView";
 import { WorkspaceView } from "@/components/WorkspaceView";
@@ -72,6 +73,7 @@ export function BriefReadyApp() {
 
   const [activeBriefId, setActiveBriefId] = useState<string | null>(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isDisclosuresOpen, setIsDisclosuresOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [intakeError, setIntakeError] = useState<string | null>(null);
   const [canFallbackOffline, setCanFallbackOffline] = useState(false);
@@ -759,8 +761,10 @@ export function BriefReadyApp() {
               isSubmittingFollowUp={isSubmittingFollowUp}
               isRetryingLiveAi={isRetryingLiveAi}
               followUpError={followUpError}
+              maskPii={session.maskPii}
               historyCount={entries.length}
               onOpenHistory={() => setIsHistoryOpen(true)}
+              onOpenDisclosures={() => setIsDisclosuresOpen(true)}
               onReset={handleReset}
               onClearLocalData={handleClearLocalData}
               onRetryLiveAi={handleRetryLiveAi}
@@ -799,6 +803,7 @@ export function BriefReadyApp() {
               privacyNotice={privacyNotice}
               historyCount={entries.length}
               onOpenHistory={() => setIsHistoryOpen(true)}
+              onOpenDisclosures={() => setIsDisclosuresOpen(true)}
               onMessageChange={(val) => {
                 updateSession((prev) => ({ ...prev, message: val }));
                 if (intakeError) {
@@ -828,6 +833,11 @@ export function BriefReadyApp() {
         onDeleteEntry={handleDeleteHistoryEntry}
         onNewBrief={handleNewBriefFromDrawer}
         onClearAll={handleClearLocalData}
+      />
+
+      <DisclosuresModal
+        isOpen={isDisclosuresOpen}
+        onClose={() => setIsDisclosuresOpen(false)}
       />
     </>
   );

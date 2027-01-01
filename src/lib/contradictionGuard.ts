@@ -61,16 +61,23 @@ const DEADLINE_SENTENCE_OVERRIDE_PATTERN =
   /\b(?:target\s+launch|launch\s+date|final\s+delivery|delivery\s+deadline|deadline\s+is|completed\s+by|go[- ]live|due\s+(?:on|by))\b/i;
 
 const NEGATION_PREFIX_PATTERN =
-  /\b(?:ignore|ignoring|not|instead\s+of|scratch|drop|dropping|rather\s+than|cancel|cancelling|canceling|skip|skipping|forget|disregard|disregarding|override|overriding|replacing|replace|no\s+longer|was|previously)\b(?:\s+(?:the|that|our|earlier|previous|old|initial|original|date|deadline|budget|figure|price))*\s*$/i;
+  /\b(?:ignore|ignoring|ignored|not|instead\s+of|scrap|scrapped|scrapping|scratch|scratched|scratching|drop|dropped|dropping|discard|discarded|discarding|void|voided|voiding|rather\s+than|cancel|cancelling|canceling|cancelled|canceled|skip|skipping|forget|disregard|disregarding|override|overriding|replace|replaced|replacing|supersede|superseded|superseding|no\s+longer|was|previously|pushed\s+from|moved\s+from|shifted\s+from|changed\s+from|earlier|old)\b(?:\s+(?:the|that|our|my|your|earlier|previous|old|initial|original|tentative|discussed|date|deadline|budget|figure|price))*\s*$/i;
+
+const NEGATION_SUFFIX_PATTERN =
+  /^\s*(?:[-–—:,]\s*)?(?:is\s+|was\s+|has\s+been\s+|will\s+be\s+)?(?:cancelled|canceled|dropped|scrapped|scratched|discarded|voided|void|replaced|ignored|off|out|invalid|superseded|no\s+longer\s+(?:valid|applicable|needed|in\s+play)|won['’]t\s+work|doesn['’]t\s+work|doesn['’]t\s+apply|scratch\s+that|forget\s+that)\b/i;
+
+const SUPERSEDING_LAUNCH_DIRECTIVE_PATTERN =
+  /\b(?:actually\s+)?(?:push|pushed|move|moved|shift|shifted|update|updated|lock|locked|confirm|confirmed|set)\s+(?:the\s+)?(?:final\s+|target\s+)?(?:launch|delivery|deadline|go[- ]live)(?:\s+date)?\s+(?:to|for|as)\b/i;
 
 /**
- * Returns true when the mention at `startOffset` is explicitly negated or
- * superseded within the preceding ~30 chars of the same sentence
- * (e.g., "(ignore Jan 25)", "instead of Jan 25", "not Jan 25", "scratch Jan 25").
+ * Returns true when the mention at `[startOffset, endOffset]` is explicitly
+ * negated or superseded either before (`(ignore Feb 20)`, `instead of Jan 25`)
+ * or directly after (`(Feb 5 is cancelled)`, `Feb 20 is dropped`).
  */
 export function isNegatedOrSupersededMention(
   text: string,
   startOffset: number,
+  endOffset?: number,
 ): boolean {
   const windowStart = Math.max(0, startOffset - 36);
   let prefix = text.slice(windowStart, startOffset);
@@ -91,12 +98,35 @@ export function isNegatedOrSupersededMention(
     prefix = prefix.slice(-32);
   }
 
-  return NEGATION_PREFIX_PATTERN.test(prefix);
+  if (NEGATION_PREFIX_PATTERN.test(prefix)) {
+    return true;
+  }
+
+  // Check post-positioned negation directly following the mention (e.g. "(Feb 5 is cancelled)")
+  if (endOffset !== undefined && endOffset >= startOffset) {
+    let suffix = text.slice(endOffset, Math.min(text.length, endOffset + 38));
+    const afterBreakCandidates = [
+      suffix.indexOf("."),
+      suffix.indexOf("!"),
+      suffix.indexOf("?"),
+      suffix.indexOf("\n"),
+      suffix.indexOf(")"),
+    ].filter((idx) => idx !== -1);
+    if (afterBreakCandidates.length > 0) {
+      suffix = suffix.slice(0, Math.min(...afterBreakCandidates));
+    }
+    if (NEGATION_SUFFIX_PATTERN.test(suffix)) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 // Matches standalone fixed currency figures (skips explicit ranges like "$2,500 – $7,500" or "$5k to $8k")
+// Requires word boundary after unit suffix so words like "CRM" never match "cr" (Crore).
 const STANDALONE_BUDGET_PATTERN =
-  /(?:(?:AUD|CAD|SGD|USD|EUR|GBP|INR)\s*)?(?:[£$€₹]|\bRs\.?\s?)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|lakhs?|lacs?|crores?|cr|thousand|million))?(?!\s*(?:[-–—]|to)\s*(?:[£$€₹]|Rs\.?\s?)?\s?\d)/gi;
+  /(?:(?:AUD|CAD|SGD|USD|EUR|GBP|INR)\s*)?(?:[£$€₹]|\bRs\.?\s?)\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|lakhs?|lacs?|crores?|cr|thousand|million)\b)?(?!\s*(?:[-–—]|to)\s*(?:[£$€₹]|Rs\.?\s?)?\s?\d)/gi;
 
 function getEnclosingClause(text: string, start: number, end: number): string {
   const before = text.slice(0, start);
@@ -211,8 +241,8 @@ function extractSameTurnDeadlineDates(
       continue;
     }
 
-    // Do NOT treat explicitly negated/superseded dates (e.g., "(ignore Jan 25)", "instead of Jan 25") as active conflicting deadlines
-    if (isNegatedOrSupersededMention(text, startOffset)) {
+    // Do NOT treat explicitly negated/superseded dates (e.g., "(ignore Feb 20)", "(Feb 5 is cancelled)") as active conflicting deadlines
+    if (isNegatedOrSupersededMention(text, startOffset, endOffset)) {
       continue;
     }
 
@@ -268,15 +298,15 @@ function extractSameTurnDistinctBudgets(
     if (
       overlapsAny(startOffset, endOffset, blockedRanges) ||
       overlapsAny(startOffset, endOffset, rangeSpans) ||
-      isNegatedOrSupersededMention(text, startOffset)
+      isNegatedOrSupersededMention(text, startOffset, endOffset)
     ) {
       continue;
     }
 
-    // Only treat currency mentions inside budget/price/cost/fixed/cap sentences as budget claims
+    // Only treat currency mentions inside budget/price/cost/fixed/cap/split sentences as budget claims
     const sentence = getEnclosingSentence(text, startOffset, endOffset);
     if (
-      !/\b(?:budget|price|cost|fixed|cap|capped|spend|max(?:imum)?|total|quote|allocated|approved)\b/i.test(
+      !/\b(?:budget|price|cost|fixed|cap|capped|spend|max(?:imum)?|total|quote|allocated|approved|split|breakdown)\b/i.test(
         sentence,
       )
     ) {
@@ -295,10 +325,50 @@ function extractSameTurnDistinctBudgets(
   return results;
 }
 
+const ADDITIVE_SPLIT_CONTEXT_PATTERN =
+  /(?:\+|\band\b|\btotal\b|\bsplit\b|\bbreakdown\b|=)/i;
+
+/**
+ * Recognizes valid additive budget breakdowns / reconciliations (e.g.,
+ * "Split strictly as ₹75,000 CRM + ₹45,000 WhatsApp bot = ₹1,20,000 total")
+ * where the component parts sum exactly to the stated total/cap, distinguishing
+ * them from genuine conflicts (e.g., ₹65k + ₹45k + ₹25k = ₹1.35L > ₹1.20L cap).
+ */
+function findReconciledAdditiveBudget(
+  text: string,
+  mentions: readonly ExtractedBudgetMention[],
+): ExtractedBudgetMention | null {
+  if (mentions.length < 3 || !ADDITIVE_SPLIT_CONTEXT_PATTERN.test(text)) {
+    return null;
+  }
+
+  // Test whether the largest figure equals the exact sum of all remaining component figures
+  let maxIdx = 0;
+  for (let i = 1; i < mentions.length; i += 1) {
+    if (mentions[i]!.canonicalAmount > mentions[maxIdx]!.canonicalAmount) {
+      maxIdx = i;
+    }
+  }
+
+  const totalMention = mentions[maxIdx]!;
+  const partsSum = mentions.reduce(
+    (sum, m, idx) => (idx === maxIdx ? sum : sum + m.canonicalAmount),
+    0,
+  );
+
+  // Allow tiny floating-point tolerance (< 0.01)
+  if (Math.abs(partsSum - totalMention.canonicalAmount) < 0.01) {
+    return totalMention;
+  }
+
+  return null;
+}
+
 export interface ContradictionGuardResult {
   items: EvidenceItem[];
   questions: ClientQuestion[];
   addedConflictCategories: Array<"timeline" | "budget">;
+  reconciledBudgetValue?: string;
 }
 
 /**
@@ -335,9 +405,23 @@ export function applySameTurnContradictionGuard(
     latestTurn.rawText,
     blockedRanges,
   );
-  if (distinctDates.length >= 2) {
-    const first = distinctDates[0]!;
-    const second = distinctDates[1]!;
+  const hasExplicitSupersedingLaunch = SUPERSEDING_LAUNCH_DIRECTIVE_PATTERN.test(
+    latestTurn.rawText,
+  );
+  // If the client explicitly resolves/pushes launch ("actually push final launch to Feb 28, 2027")
+  // alongside an earlier reference, filter out non-superseding dates from triggering a false conflict.
+  const activeConflictingDates =
+    hasExplicitSupersedingLaunch && distinctDates.length >= 2
+      ? distinctDates.filter((d) =>
+          SUPERSEDING_LAUNCH_DIRECTIVE_PATTERN.test(
+            getEnclosingClause(latestTurn.rawText, d.startOffset, d.endOffset),
+          ),
+        )
+      : distinctDates;
+
+  if (activeConflictingDates.length >= 2) {
+    const first = activeConflictingDates[0]!;
+    const second = activeConflictingDates[1]!;
 
     // Remove any confirmed timeline item so sanitizeDraftBrief locks targetDeadline to "To be confirmed"
     nextItems = nextItems.filter(
@@ -406,12 +490,62 @@ export function applySameTurnContradictionGuard(
     }
   }
 
-  // 2. Conflicting Fixed Budgets in the Same Turn
+  // 2. Conflicting Fixed Budgets vs. Additive Split Reconciliation in the Same Turn
   const distinctBudgets = extractSameTurnDistinctBudgets(
     latestTurn.rawText,
     blockedRanges,
   );
-  if (distinctBudgets.length >= 2) {
+  const reconciledAdditiveBudget = findReconciledAdditiveBudget(
+    latestTurn.rawText,
+    distinctBudgets,
+  );
+  let reconciledBudgetValue: string | undefined;
+
+  if (reconciledAdditiveBudget) {
+    // Valid additive split (e.g. ₹75,000 + ₹45,000 = ₹1,20,000 total) resolves prior budget conflicts
+    reconciledBudgetValue = reconciledAdditiveBudget.raw;
+    nextItems = nextItems.filter(
+      (item) => !(item.category === "budget" && item.status === "conflict"),
+    );
+
+    const hasConfirmedLatestBudget = nextItems.some(
+      (item) =>
+        item.category === "budget" &&
+        item.status === "confirmed" &&
+        item.turnNumber === latestTurn.turnNumber,
+    );
+    if (!hasConfirmedLatestBudget) {
+      nextItems = nextItems.filter(
+        (item) => !(item.category === "budget" && item.status === "confirmed"),
+      );
+      nextItems.push({
+        id: `guard-reconciled-budget-${latestTurn.turnNumber}`,
+        title: "Reconciled total budget",
+        category: "budget",
+        status: "confirmed",
+        turnNumber: latestTurn.turnNumber,
+        summary: `Reconciled budget total confirmed: ${reconciledAdditiveBudget.raw}.`,
+        sourceQuote: reconciledAdditiveBudget.raw,
+        startOffset: reconciledAdditiveBudget.startOffset,
+        endOffset: reconciledAdditiveBudget.endOffset,
+        verifiedExactMatch: true,
+        entailmentVerdict: "supported",
+        isImplicit: false,
+        riskReason: null,
+        debtTier: null,
+        earsCriterion: null,
+      });
+    }
+
+    // Prune stale budget conflict questions once reconciled
+    nextQuestions = nextQuestions.filter(
+      (q) =>
+        !(
+          q.id === "q-budget" ||
+          /\bbudget\b|\bcap\b|\ballocation/i.test(q.question)
+        ),
+    );
+  } else if (distinctBudgets.length >= 2) {
     const first = distinctBudgets[0]!;
     const second = distinctBudgets[1]!;
 
@@ -481,5 +615,6 @@ export function applySameTurnContradictionGuard(
     items: nextItems,
     questions: nextQuestions.slice(0, 5),
     addedConflictCategories,
+    ...(reconciledBudgetValue ? { reconciledBudgetValue } : {}),
   };
 }

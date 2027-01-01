@@ -17,6 +17,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useToast } from "@/hooks/useToast";
 import { cn } from "@/lib/cn";
+import { copyToClipboard } from "@/lib/copyToClipboard";
 import { decodeMicroCardPayload } from "@/lib/microCardLink";
 import type { ClientQuestion, QuestionTier } from "@/types/brief";
 import { BrandMark } from "@/components/BrandMark";
@@ -180,11 +181,11 @@ export function ShareableReplyView() {
 
   const handleCopyReply = async () => {
     if (!compiledReply) return;
-    try {
-      await navigator.clipboard.writeText(compiledReply);
+    const copied = await copyToClipboard(compiledReply);
+    if (copied) {
       showToast("Reply copied! Paste it into WhatsApp or Email.");
-    } catch {
-      showToast("Clipboard unavailable in this browser.");
+    } else {
+      showToast("Select and copy the text box above to send your reply.");
     }
   };
 

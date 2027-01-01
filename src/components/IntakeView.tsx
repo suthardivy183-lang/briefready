@@ -10,13 +10,11 @@ import {
   FileCheck2,
   FileText,
   History,
-  ListChecks,
+  Info,
   Lock,
   Mic,
   MicOff,
-  Quote,
   RefreshCw,
-  Scale,
   Scissors,
   ShieldAlert,
   ShieldCheck,
@@ -79,33 +77,6 @@ const PRESET_META: Readonly<
     iconTint: "text-conflict-text",
   },
 };
-
-const PROVENANCE_STEPS = [
-  {
-    index: "01",
-    title: "Exact Quote Lock",
-    detail:
-      "Every confirmed fact cites verbatim client text; unstated details stay stamped To be confirmed.",
-    icon: Quote,
-    iconClass: "border-confirmed-border/80 bg-confirmed-bg/85 text-confirmed-text",
-  },
-  {
-    index: "02",
-    title: "Decision Debt Score",
-    detail:
-      'Flags subjective words like "ASAP" or "modern" and impossible scope clashes before you quote.',
-    icon: Scale,
-    iconClass: "border-unclear-border/85 bg-unclear-bg/85 text-unclear-text",
-  },
-  {
-    index: "03",
-    title: "3–5 Client Questions",
-    detail:
-      "Tap-ready A/B/C follow-ups you can paste into WhatsApp or Email to resolve gaps cleanly.",
-    icon: ListChecks,
-    iconClass: "border-obsidian/15 bg-white/90 text-ink-primary",
-  },
-] as const;
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -190,6 +161,7 @@ interface IntakeViewProps {
   privacyNotice: string | null;
   historyCount?: number;
   onOpenHistory?: () => void;
+  onOpenDisclosures?: () => void;
   onMessageChange: (value: string) => void;
   onMaskPiiChange: (checked: boolean) => void;
   onSelectPreset: (preset: SamplePreset) => void;
@@ -209,6 +181,7 @@ export function IntakeView({
   privacyNotice,
   historyCount,
   onOpenHistory,
+  onOpenDisclosures,
   onMessageChange,
   onMaskPiiChange,
   onSelectPreset,
@@ -496,7 +469,7 @@ export function IntakeView({
 
       {/* Floating Optical Liquid Glass Topbar */}
       <header className="liquid-glass-topbar">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-5 py-3 sm:px-8">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:px-8">
           <BrandMark showSubtitle />
 
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -567,70 +540,21 @@ export function IntakeView({
             className="flex flex-col justify-between lg:col-span-5 lg:pt-3"
           >
             <div>
-              {/* Micro-metadata Eyebrow + Hairline Accent Rule */}
-              <StaggerItem y={10}>
-                <div className="flex items-center gap-3">
-                  <p className="inline-flex shrink-0 items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-ink-muted">
-                    <span
-                      className="h-1.5 w-1.5 rounded-full bg-confirmed-text shadow-[0_0_8px_rgba(4,120,87,0.65)]"
-                      aria-hidden="true"
-                    />
-                    Pre-Quote Scope Desk
-                  </p>
-                  <span
-                    aria-hidden="true"
-                    className="h-px flex-1 bg-gradient-to-r from-border-strong/90 via-border-subtle to-transparent"
-                  />
-                  <span className="hidden font-mono text-[10px] uppercase tracking-[0.12em] text-ink-muted/80 sm:inline">
-                    Verbatim
-                  </span>
-                </div>
-              </StaggerItem>
-
               {/* High-Contrast Instrument Serif Display Headline */}
               <StaggerItem y={14}>
-                <h1 className="mt-4 font-serif text-[2.95rem] leading-[1.01] tracking-[-0.024em] text-ink-primary sm:text-[3.55rem] lg:text-[3.8rem]">
+                <h1 className="font-serif text-[2.95rem] leading-[1.01] tracking-[-0.024em] text-ink-primary sm:text-[3.55rem] lg:text-[3.8rem]">
                   Turn messy client messages into a{" "}
                   <span className="italic text-confirmed-text">verified</span>{" "}
                   brief.
                 </h1>
               </StaggerItem>
 
-              {/* Swiss Hairline Divider + Editorial Lead */}
+              {/* Concise Editorial Lead */}
               <StaggerItem y={12}>
-                <div
-                  aria-hidden="true"
-                  className="mt-5 h-px w-16 bg-gradient-to-r from-obsidian/55 to-transparent"
-                />
-                <p className="mt-4 max-w-md text-[15px] leading-[1.66] text-ink-secondary">
-                  Paste a WhatsApp, email, or Upwork thread. BriefReady
-                  separates what your client actually said from what&apos;s
-                  still missing—so you quote with evidence, not guesswork.
+                <p className="mt-4 max-w-md text-[15px] leading-[1.6] text-ink-secondary">
+                  Paste a WhatsApp, email, or Upwork thread to separate
+                  confirmed facts from what&apos;s still missing.
                 </p>
-              </StaggerItem>
-
-              {/* Archival Grounding Contract Marginalia */}
-              <StaggerItem y={10}>
-                <div className="liquid-glass-surface mt-7 rounded-2xl p-4">
-                  <div className="flex items-start gap-3">
-                    <span
-                      aria-hidden="true"
-                      className="mt-0.5 h-8 w-0.5 shrink-0 rounded-full bg-gradient-to-b from-confirmed-text via-emerald-400 to-transparent"
-                    />
-                    <div className="space-y-1">
-                      <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.13em] text-confirmed-text">
-                        Zero-Fabrication Contract
-                      </p>
-                      <p className="text-xs leading-relaxed text-ink-secondary">
-                        Unstated budgets, deadlines, and owners stay locked to{" "}
-                        <span className="inline-flex items-center rounded border border-dashed border-missing-border bg-missing-bg/90 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-missing-accent">
-                          To be confirmed
-                        </span>{" "}
-                        until your client actually answers.
-                      </p>
-                    </div>
-                  </div>
-                </div>
               </StaggerItem>
             </div>
           </StaggerList>
@@ -795,10 +719,6 @@ export function IntakeView({
                             </LiquidGlassButton>
                           )}
                         </div>
-
-                        <span className="hidden font-mono text-[10px] text-ink-muted/80 sm:inline">
-                          Drag &amp; drop .txt, .md, or .eml here
-                        </span>
                       </div>
 
                       {/* Inline Local Import / Dictation Notice */}
@@ -854,14 +774,9 @@ export function IntakeView({
                         role="group"
                         aria-label="Try an example message"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[10.5px] font-medium uppercase tracking-[0.12em] text-ink-muted">
-                            Load a sample thread
-                          </span>
-                          <span className="font-mono text-[10px] text-ink-muted/80">
-                            4 real-world test cases
-                          </span>
-                        </div>
+                        <span className="block font-mono text-[10.5px] font-medium uppercase tracking-[0.12em] text-ink-muted">
+                          Samples
+                        </span>
 
                         <div className="flex flex-wrap items-center gap-2">
                           {SAMPLE_PRESETS.map((preset) => {
@@ -1104,65 +1019,46 @@ export function IntakeView({
                 </motion.div>
               )}
             </AnimatePresence>
-
-            {/* Subtle Local Data Reset */}
-            {hasSavedData && (
-              <div className="mt-3 flex justify-end">
-                <LiquidGlassButton
-                  variant="ghost"
-                  size="xs"
-                  iconLeft={<Trash2 className="h-3.5 w-3.5" />}
-                  onClick={onClearLocalData}
-                  className="text-ink-muted hover:text-conflict-text"
-                >
-                  Clear saved browser data
-                </LiquidGlassButton>
-              </div>
-            )}
           </Reveal>
         </div>
-
-        {/* Compact 3-Step Optical Provenance Strip Below the Composer */}
-        <StaggerList
-          as="ol"
-          stagger={0.07}
-          delayChildren={0.14}
-          aria-label="How BriefReady verifies a client request"
-          className="mt-10 grid grid-cols-1 gap-3 sm:grid-cols-3 lg:mt-12"
-        >
-          {PROVENANCE_STEPS.map((step) => {
-            const StepIcon = step.icon;
-            return (
-              <StaggerItem key={step.index} as="li" y={10}>
-                <div className="liquid-glass-surface flex h-full items-start gap-3 rounded-2xl px-4 py-3.5">
-                  <span
-                    className={cn(
-                      "flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]",
-                      step.iconClass,
-                    )}
-                    aria-hidden="true"
-                  >
-                    <StepIcon className="h-3.5 w-3.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[10.5px] font-semibold text-ink-muted">
-                        {step.index}
-                      </span>
-                      <h2 className="text-xs font-semibold tracking-[-0.01em] text-ink-primary">
-                        {step.title}
-                      </h2>
-                    </div>
-                    <p className="mt-1 text-[11.5px] leading-relaxed text-ink-muted">
-                      {step.detail}
-                    </p>
-                  </div>
-                </div>
-              </StaggerItem>
-            );
-          })}
-        </StaggerList>
       </main>
+
+      {/* Quiet Archival Privacy & Disclosures Footer */}
+      <footer className="relative z-10 mt-auto border-t border-border-subtle/80 bg-canvas/85 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-[1160px] flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-ink-muted sm:px-6">
+          <span className="inline-flex items-center gap-1.5">
+            <Lock
+              className="h-3.5 w-3.5 text-confirmed-text"
+              aria-hidden="true"
+            />
+            Zero DB · Browser-Only Storage
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenDisclosures ? (
+              <LiquidGlassButton
+                variant="ghost"
+                size="xs"
+                onClick={onOpenDisclosures}
+                iconLeft={<Info className="h-3.5 w-3.5" />}
+                className="text-ink-muted hover:text-ink-primary"
+              >
+                AI &amp; Privacy Disclosures
+              </LiquidGlassButton>
+            ) : null}
+            {hasSavedData ? (
+              <LiquidGlassButton
+                variant="ghost"
+                size="xs"
+                iconLeft={<Trash2 className="h-3.5 w-3.5" />}
+                onClick={onClearLocalData}
+                className="text-ink-muted hover:border-conflict-border hover:text-conflict-text"
+              >
+                Clear Local Data
+              </LiquidGlassButton>
+            ) : null}
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

@@ -31,9 +31,6 @@ interface QuoteMatch {
 const CITATION_DOWNGRADE_REASON =
   "Auto-downgraded by Citation Verifier: quoted evidence was not found verbatim in the client message.";
 
-const INJECTION_CONTAINMENT_REASON =
-  "Rejected by Injection Containment: evidence originated inside a prompt-injection directive and was converted to missing.";
-
 const UNANCHORED_DEADLINE_DOWNGRADE_REASON =
   "Auto-downgraded by Gate 3: unanchored holiday, quarter, or vague timeframe cannot be confirmed as a fixed deadline without a calendar date.";
 
@@ -400,19 +397,22 @@ export function verifyExtractionAgainstSource(
   let injectionAttemptDetected = injectionDetected || turnHasInjection;
   const downgradedItemIds: string[] = [];
 
-  const verifiedItems: EvidenceItem[] = rawItems.map((rawItem) => {
+  const verifiedItems: EvidenceItem[] = [];
+
+  for (const rawItem of rawItems) {
     const item: EvidenceItem = { ...rawItem };
 
     // Rule 4: Missing-Item Hygiene — never allow quotes or offsets on missing items
     if (item.status === "missing") {
-      return {
+      verifiedItems.push({
         ...item,
         sourceQuote: null,
         startOffset: null,
         endOffset: null,
         verifiedExactMatch: false,
         debtTier: item.debtTier ?? inferDefaultDebtTier(item.category),
-      };
+      });
+      continue;
     }
 
     const quote = item.sourceQuote?.trim() ?? "";
@@ -427,7 +427,8 @@ export function verifyExtractionAgainstSource(
         ? findNonConfirmedSubQuoteAcrossTurns(quote, item.turnNumber, turns)
         : null);
 
-    // Rule 3: Injection Containment — reject any quote overlapping an injection directive
+    // Rule 3: Injection Containment — completely DISCARD any token, claim, or smell
+    // originating inside a prompt-injection block (never emit missing/Tier-2 cards or smells from injections)
     const quoteSelfFlagged =
       quote.length > 0 && detectInjectionSignals(quote).flagged;
     const matchInTaintedSpan =
@@ -453,21 +454,7 @@ export function verifyExtractionAgainstSource(
       ) {
         downgradedItemIds.push(item.id);
       }
-
-      return {
-        ...item,
-        status: "missing",
-        sourceQuote: null,
-        startOffset: null,
-        endOffset: null,
-        verifiedExactMatch: false,
-        entailmentVerdict: "unsupported",
-        debtTier: item.debtTier ?? inferDefaultDebtTier(item.category),
-        riskReason: appendRiskReason(
-          item.riskReason,
-          INJECTION_CONTAINMENT_REASON,
-        ),
-      };
+      continue;
     }
 
     // Rule 1: Exact Verbatim Substring & Offset Verification
@@ -480,7 +467,7 @@ export function verifyExtractionAgainstSource(
         isUnanchoredVagueDeadline(match.verbatimQuote)
       ) {
         downgradedItemIds.push(item.id);
-        return {
+        verifiedItems.push({
           ...item,
           status: "unclear",
           turnNumber: match.turnNumber,
@@ -495,23 +482,25 @@ export function verifyExtractionAgainstSource(
             item.riskReason,
             UNANCHORED_DEADLINE_DOWNGRADE_REASON,
           ),
-        };
+        });
+        continue;
       }
 
-      return {
+      verifiedItems.push({
         ...item,
         turnNumber: match.turnNumber,
         sourceQuote: match.verbatimQuote,
         startOffset: match.startOffset,
         endOffset: match.endOffset,
         verifiedExactMatch: true,
-      };
+      });
+      continue;
     }
 
     // Rule 2: Zero-Fabrication Downgrade Rule for confirmed claims without verbatim evidence
     if (item.status === "confirmed") {
       downgradedItemIds.push(item.id);
-      return {
+      verifiedItems.push({
         ...item,
         status: "unverified",
         startOffset: null,
@@ -520,19 +509,20 @@ export function verifyExtractionAgainstSource(
         entailmentVerdict: "unsupported",
         debtTier: item.debtTier ?? inferDefaultDebtTier(item.category),
         riskReason: appendRiskReason(item.riskReason, CITATION_DOWNGRADE_REASON),
-      };
+      });
+      continue;
     }
 
     // Non-confirmed items ("unclear", "excluded", "conflict", "unverified") without any verbatim match:
     // Strip ungrounded/paraphrased quote so every displayed quote has exact verified offsets.
-    return {
+    verifiedItems.push({
       ...item,
       sourceQuote: null,
       startOffset: null,
       endOffset: null,
       verifiedExactMatch: false,
-    };
-  });
+    });
+  }
 
   const auditMetrics: AuditMetrics = {
     totalConfirmed: verifiedItems.filter((item) => item.status === "confirmed")
@@ -623,9 +613,209 @@ function hasConfirmedScopeBacking(
   );
 }
 
+const EXCLUSION_STOPWORDS = new Set([
+  "no",
+  "not",
+  "strictly",
+  "definitely",
+  "absolutely",
+  "without",
+  "in",
+  "for",
+  "of",
+  "to",
+  "on",
+  "at",
+  "the",
+  "a",
+  "an",
+  "and",
+  "or",
+  "phase",
+  "1",
+  "2",
+  "v1",
+  "v2",
+  "needed",
+  "required",
+  "included",
+  "planned",
+  "scope",
+  "out",
+  "excluded",
+  "exclude",
+  "excluding",
+  "do",
+  "dont",
+  "don't",
+  "build",
+  "add",
+  "include",
+  "want",
+  "need",
+  "yet",
+  "now",
+  "all",
+  "only",
+  "just",
+  "this",
+  "that",
+  "it",
+  "later",
+  "deferred",
+  "defer",
+  "also",
+  "too",
+]);
+
+/**
+ * Computes a normalized canonical key for an exclusion entry by stripping
+ * leading negation prefixes (`no`, `strictly no`, `without`, `do not build`),
+ * trailing phase qualifiers (`in Phase 1`), and punctuation.
+ */
+export function normalizeExclusionKey(raw: string): string {
+  let s = raw.trim().toLowerCase();
+  // Strip repeated leading negation/scope verbs
+  let prev = "";
+  while (s !== prev) {
+    prev = s;
+    s = s
+      .replace(
+        /^(?:strictly\s+|definitely\s+|absolutely\s+)?(?:we\s+(?:do\s+not|don['’]t)\s+(?:need|want|require)|do\s+not(?:\s+(?:build|include|add|need|want))?|don['’]t(?:\s+(?:build|include|add|need|want))?|no\s+need\s+(?:for\s+)?|no|not|without|exclude|excluding|skip|out\s+of\s+scope(?:\s*:)?)\s+/i,
+        "",
+      )
+      .trim();
+  }
+  // Strip trailing phase/scope qualifiers & filler
+  s = s
+    .replace(
+      /\b(?:strictly\s+)?(?:not\s+)?(?:needed|required|included|planned)?\s*(?:in|for)\s+(?:phase|v)\s*1\b/gi,
+      "",
+    )
+    .replace(/\b(?:deferred\s+to|in|for)\s+phase\s*2\b/gi, "")
+    .replace(/\b(?:strictly\s+not|at\s+all|for\s+now|right\s+now|needed|required|included)\b/gi, "")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return s;
+}
+
+function hasDeliverableSubject(normalizedKey: string): boolean {
+  if (!normalizedKey) return false;
+  const words = normalizedKey.split(/\s+/).filter(Boolean);
+  const meaningful = words.filter(
+    (word) => word.length >= 2 && !EXCLUSION_STOPWORDS.has(word),
+  );
+  return meaningful.length > 0;
+}
+
+export function isSubjectlessExclusionFragment(raw: string): boolean {
+  return !hasDeliverableSubject(normalizeExclusionKey(raw));
+}
+
+function formatCleanExclusionDisplay(raw: string): string {
+  let cleaned = raw
+    .trim()
+    .replace(/^[-–—•*:\s]+/, "")
+    .replace(/[.;,\s]+$/, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  // If Phase 2 is already stated, trim redundant trailing "strictly NOT in Phase 1"
+  if (/\bphase\s*2\b/i.test(cleaned)) {
+    cleaned = cleaned
+      .replace(/[,;—–\s]+(?:strictly\s+)?not\s+in\s+phase\s*1$/i, "")
+      .trim();
+  }
+  return cleaned;
+}
+
+/**
+ * Deduplicates and cleans Out-of-Scope exclusion items:
+ * - Drops subjectless fragments (e.g., "strictly NOT in Phase 1")
+ * - Collapses equivalent pairs (e.g., "NO subscription billing" & "subscription billing",
+ *   "NO blog in Phase 1" & "blog in Phase 1") into a single clean label while preserving
+ *   exact wording for unique non-duplicate exclusions.
+ */
+export function cleanAndDeduplicateExclusions(
+  rawExclusions: readonly string[],
+): string[] {
+  const byKey = new Map<string, string>();
+
+  for (const raw of rawExclusions) {
+    if (isBlankOrVagueSentinel(raw)) continue;
+    const key = normalizeExclusionKey(raw);
+    if (!hasDeliverableSubject(key)) continue;
+
+    const display = formatCleanExclusionDisplay(raw);
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, display);
+    } else {
+      // When duplicates collide (e.g. "NO subscription billing" vs "subscription billing"),
+      // prefer the cleaner label without redundant leading "NO " / "strictly NO " prefix.
+      const existingStartsNo = /^(?:strictly\s+)?no\s+/i.test(existing);
+      const nextStartsNo = /^(?:strictly\s+)?no\s+/i.test(display);
+      if (existingStartsNo && !nextStartsNo) {
+        byKey.set(key, display);
+      } else if (
+        existingStartsNo === nextStartsNo &&
+        display.length < existing.length
+      ) {
+        byKey.set(key, display);
+      }
+    }
+  }
+
+  return Array.from(byKey.values());
+}
+
+const BRIEF_CALENDAR_DATE_PATTERN =
+  /\b(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:,?\s*\d{4})?|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*\d{4})?|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})\b/gi;
+
+const TIMELINE_CONSTRAINT_KEYWORD_PATTERN =
+  /\b(?:launch|deadline|timeline|target|go[- ]live|live\s+by|live\s+before|delivery\s+by|deliver(?:y|ed)?\s+(?:by|before|on)|due\s+(?:on|by)|completed?\s+by|before|release|ship|finish)\b/i;
+
+const CONTENT_HANDOFF_CONSTRAINT_PATTERN =
+  /\b(?:copy|photos?|assets?|logos?|images?|text|content|footage|brand\s+colors?|payment|invoice|deposit|milestone)\b/i;
+
+export function hasConcreteCalendarDate(text: string): boolean {
+  return extractNormalizedDateTokens(text).length > 0;
+}
+
+function extractNormalizedDateTokens(text: string): string[] {
+  const matches = text.match(BRIEF_CALENDAR_DATE_PATTERN) ?? [];
+  return matches.map((m) => m.toLowerCase().replace(/[,.\s]+/g, " ").trim());
+}
+
+export function isSupersededTimelineConstraint(
+  constraint: string,
+  activeTargetDeadline: string,
+): boolean {
+  if (activeTargetDeadline === TO_BE_CONFIRMED) {
+    return false;
+  }
+  if (!TIMELINE_CONSTRAINT_KEYWORD_PATTERN.test(constraint)) {
+    return false;
+  }
+  // Never strip content/asset handoff milestones ("Photos supplied by Feb 5")
+  if (CONTENT_HANDOFF_CONSTRAINT_PATTERN.test(constraint)) {
+    return false;
+  }
+  const activeDates = extractNormalizedDateTokens(activeTargetDeadline);
+  const constraintDates = extractNormalizedDateTokens(constraint);
+  if (activeDates.length === 0 || constraintDates.length === 0) {
+    return false;
+  }
+  // If none of the constraint's calendar dates appear in the active confirmed deadline, it's stale/superseded
+  return !constraintDates.some((cd) =>
+    activeDates.some((ad) => ad.includes(cd) || cd.includes(ad)),
+  );
+}
+
 /**
  * Gate 3: Draft Brief Sentinel Lock. Guarantees that any empty, vague, or
- * unbacked field in DraftBrief strictly defaults to "To be confirmed".
+ * unbacked field in DraftBrief strictly defaults to "To be confirmed",
+ * purges superseded timeline constraints, and cleanly deduplicates Out of Scope.
  */
 export function sanitizeDraftBrief(
   brief: DraftBrief,
@@ -638,24 +828,29 @@ export function sanitizeDraftBrief(
     (item) => item.status === "excluded" && item.verifiedExactMatch,
   );
 
+  const rawTargetDeadline = lockBriefField(brief.targetDeadline, verifiedItems, [
+    "timeline",
+  ]);
+  const targetDeadline = isUnanchoredVagueDeadline(rawTargetDeadline)
+    ? TO_BE_CONFIRMED
+    : rawTargetDeadline;
+
   const confirmedConstraints = hasAnyConfirmed
     ? Array.from(
         new Set(
           brief.confirmedConstraints
             .map((entry) => stripBriefLabelPrefix(entry))
-            .filter((entry) => !isBlankOrVagueSentinel(entry)),
+            .filter(
+              (entry) =>
+                !isBlankOrVagueSentinel(entry) &&
+                !isSupersededTimelineConstraint(entry, targetDeadline),
+            ),
         ),
       )
     : [];
 
   const outOfScopeExclusions = hasVerifiedExclusion
-    ? Array.from(
-        new Set(
-          brief.outOfScopeExclusions
-            .map((entry) => entry.trim())
-            .filter((entry) => !isBlankOrVagueSentinel(entry)),
-        ),
-      )
+    ? cleanAndDeduplicateExclusions(brief.outOfScopeExclusions)
     : [];
 
   const cleanedScopeSize = stripBriefLabelPrefix(brief.pageOrScopeSize);
@@ -664,13 +859,6 @@ export function sanitizeDraftBrief(
     hasConfirmedScopeBacking(verifiedItems)
       ? cleanedScopeSize
       : TO_BE_CONFIRMED;
-
-  const rawTargetDeadline = lockBriefField(brief.targetDeadline, verifiedItems, [
-    "timeline",
-  ]);
-  const targetDeadline = isUnanchoredVagueDeadline(rawTargetDeadline)
-    ? TO_BE_CONFIRMED
-    : rawTargetDeadline;
 
   return {
     projectType: lockBriefField(brief.projectType, verifiedItems, [

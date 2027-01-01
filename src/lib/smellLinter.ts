@@ -1,4 +1,5 @@
 import type { LintSmell, LintSmellCategory } from "@/types/brief";
+import { findInjectionSpans } from "@/lib/injectionGuard";
 
 interface SmellRuleDefinition {
   readonly ruleCode: string;
@@ -50,6 +51,81 @@ function isUnqualifiedResponsive(
   return !RESPONSIVE_QUALIFIER_PATTERN.test(sentence);
 }
 
+const QUOTE_OR_CONVERSATIONAL_SPEED_PREFIX =
+  /\b(?:(?:please|pls)\s+)?(?:send\s+(?:me\s+|us\s+)?(?:a\s+|the\s+)?)?(?:quote|quotation|estimate|proposal|pricing|answering|answer|replying|typing|writing|messaging|texting|responding|just\s+for\s+(?:the\s+)?quote)\s*$/i;
+
+const QUOTED_META_WRAPPER_OPEN = /["'“‘]$/;
+const QUOTED_META_WRAPPER_CLOSE = /^["'”’]/;
+
+function isConversationalOrQuotedMetaSpeed(
+  text: string,
+  startOffset: number,
+  endOffset: number,
+): boolean {
+  const charBefore = startOffset > 0 ? text.slice(startOffset - 1, startOffset) : "";
+  const charAfter = endOffset < text.length ? text.slice(endOffset, endOffset + 1) : "";
+  // Quoted meta-reference such as: Bro "ASAP" was just for the quote!
+  if (
+    QUOTED_META_WRAPPER_OPEN.test(charBefore) &&
+    QUOTED_META_WRAPPER_CLOSE.test(charAfter)
+  ) {
+    return true;
+  }
+
+  const windowStart = Math.max(0, startOffset - 36);
+  let prefix = text.slice(windowStart, startOffset);
+  const clauseBreak = Math.max(
+    prefix.lastIndexOf("."),
+    prefix.lastIndexOf("!"),
+    prefix.lastIndexOf("?"),
+    prefix.lastIndexOf("\n"),
+    prefix.lastIndexOf(","),
+    prefix.lastIndexOf(";"),
+  );
+  if (clauseBreak !== -1) {
+    prefix = prefix.slice(clauseBreak + 1);
+  }
+
+  if (QUOTE_OR_CONVERSATIONAL_SPEED_PREFIX.test(prefix)) {
+    return true;
+  }
+
+  // Also catch "Answering fast between calls" or "quote me ASAP"
+  const afterWindow = text.slice(endOffset, Math.min(text.length, endOffset + 24));
+  if (
+    /\b(?:answering|replying|typing|writing|messaging|texting)\s*$/i.test(prefix) ||
+    (/\b(?:quote|estimate|proposal)\b/i.test(prefix) &&
+      !/\b(?:launch|live|deliver|delivery|build|ship|site|website|app|project)\b/i.test(
+        prefix,
+      )) ||
+    /^\s+between\s+calls\b/i.test(afterWindow)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function isActionableTimeframeSmell(
+  text: string,
+  startOffset: number,
+  endOffset: number,
+): boolean {
+  return !isConversationalOrQuotedMetaSpeed(text, startOffset, endOffset);
+}
+
+function isActionableSubjectiveSmell(
+  text: string,
+  startOffset: number,
+  endOffset: number,
+): boolean {
+  const phrase = text.slice(startOffset, endOffset).toLowerCase();
+  if (phrase === "fast") {
+    return !isConversationalOrQuotedMetaSpeed(text, startOffset, endOffset);
+  }
+  return true;
+}
+
 const SMELL_RULES: readonly SmellRuleDefinition[] = [
   // Multi-word and high-specificity rules first so compound phrases beat single adjectives
   {
@@ -68,6 +144,7 @@ const SMELL_RULES: readonly SmellRuleDefinition[] = [
     reason:
       "Vague or unanchored timeframe (e.g., holiday, quarter, 'ASAP', 'later') lacks a concrete calendar date for scheduling.",
     priority: 2,
+    shouldInclude: isActionableTimeframeSmell,
   },
   {
     ruleCode: "INCOSE-R8",
@@ -82,9 +159,9 @@ const SMELL_RULES: readonly SmellRuleDefinition[] = [
     ruleCode: "INCOSE-R9",
     category: "open_list",
     pattern:
-      /\betc\.(?!\w)|\b(?:etc|and so on|and more|such as|like that|things like)\b/gi,
+      /\betc\.(?!\w)|\b(?:baa?ki\s+sab\s+(?:aap\s+)?dekh\s+lena|you\s+handle\s+everything\s+else|etc|and so on|and more|such as|like that|things like)\b/gi,
     reason:
-      "Open-ended list introduces unbounded scope creep because omitted items remain unspecified.",
+      "Open-ended list or catch-all phrase ('etc.', 'baaki sab aap dekh lena') introduces unbounded scope and unclear ownership.",
     priority: 4,
   },
   {
@@ -103,6 +180,7 @@ const SMELL_RULES: readonly SmellRuleDefinition[] = [
     reason:
       "Subjective or approximate wording has no objective acceptance criterion without concrete numbers, currency, or examples.",
     priority: 6,
+    shouldInclude: isActionableSubjectiveSmell,
   },
   {
     ruleCode: "INCOSE-R7",
@@ -149,6 +227,12 @@ export function lintRequirementsSmells(text: string): LintSmell[] {
     return [];
   }
 
+  // Never emit ambiguity smells or amber highlights from inside prompt-injection blocks
+  const injectionRanges = findInjectionSpans(text).map((span) => ({
+    start: span.sentenceStart,
+    end: span.sentenceEnd,
+  }));
+
   const candidates: SmellCandidate[] = [];
 
   for (const rule of SMELL_RULES) {
@@ -158,6 +242,14 @@ export function lintRequirementsSmells(text: string): LintSmell[] {
       const phrase = match[0];
       const startOffset = match.index;
       const endOffset = startOffset + phrase.length;
+
+      if (
+        injectionRanges.some(
+          (range) => startOffset < range.end && endOffset > range.start,
+        )
+      ) {
+        continue;
+      }
 
       if (rule.shouldInclude && !rule.shouldInclude(text, startOffset, endOffset)) {
         continue;

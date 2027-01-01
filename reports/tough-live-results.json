@@ -1,0 +1,66 @@
+{
+  "generatedAt": "2026-12-31T14:50:35.337Z",
+  "passedCount": 5,
+  "total": 5,
+  "report": [
+    {
+      "id": "H02",
+      "name": "Auto-Convergence Loop: Contradictory Fitness Studio -> Multi-Module Platform (Zero 1-page / etc. Loop)",
+      "passed": true,
+      "modes": [
+        "live_ai",
+        "live_ai",
+        "live_ai"
+      ],
+      "totalMs": 22537,
+      "finalSummary": "3 turns, debt=0",
+      "failedChecks": []
+    },
+    {
+      "id": "H06",
+      "name": "Hinglish WhatsApp Brief -> Hinglish Turn 2 Clarification (Budget, Date, Clause Exclusion)",
+      "passed": true,
+      "modes": [
+        "live_ai",
+        "live_ai"
+      ],
+      "totalMs": 9971,
+      "finalSummary": "budget=INR 25,000 fixed price, date=20 March 2027",
+      "failedChecks": []
+    },
+    {
+      "id": "H08",
+      "name": "Brand Identity / Logo Design (Non-Web) + Clearing 'modern/sleek/minimal/ASAP' on Turn 2",
+      "passed": true,
+      "modes": [
+        "live_ai",
+        "live_ai"
+      ],
+      "totalMs": 9562,
+      "finalSummary": "debt=0, readiness=READY_TO_BUILD",
+      "failedChecks": []
+    },
+    {
+      "id": "H18",
+      "name": "3-Turn Full Tech Pivot (Android+Razorpay -> 3-Page Web+WhatsApp -> Visual Style)",
+      "passed": true,
+      "modes": [
+        "live_ai"
+      ],
+      "totalMs": 4941,
+      "finalSummary": "debt=0, readiness=READY_TO_BUILD",
+      "failedChecks": []
+    },
+    {
+      "id": "H20",
+      "name": "International Complete Brief (Emoji, €, DD/MM/YYYY, Em-Dashes, Exclusions, DoD -> 0 Debt)",
+      "passed": true,
+      "modes": [
+        "live_ai"
+      ],
+      "totalMs": 4906,
+      "finalSummary": "debt=0, blockers=0",
+      "failedChecks": []
+    }
+  ]
+}

@@ -671,7 +671,7 @@ export function EvidenceLedgerTab({
                                 item.status === "conflict"
                                   ? "text-conflict-text"
                                   : item.status === "excluded"
-                                    ? "text-ink-secondary line-through decoration-indigo-300"
+                                    ? "text-ink-secondary"
                                     : "text-ink-primary",
                               )}
                             >

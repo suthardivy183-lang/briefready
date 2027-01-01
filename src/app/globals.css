@@ -119,6 +119,7 @@
   body {
     background-color: var(--bg-canvas);
     color: var(--text-primary);
+    overflow-x: clip;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
   }

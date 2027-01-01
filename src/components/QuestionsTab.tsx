@@ -278,43 +278,36 @@ export function QuestionsTab({
         >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-gradient-to-b from-canvas/90 to-canvas/55 px-5 py-4">
             <div className="flex flex-wrap items-center gap-2.5">
-              <div>
-                <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
-                  Ready-to-Send Composer · Turn {currentTurnCount}
-                </p>
-                <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
-                  <h3 className="font-serif text-2xl leading-none text-ink-primary">
-                    {currentTurnCount >= 2
-                      ? "Next Follow-Up Message"
-                      : "Follow-Up Message"}
-                  </h3>
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]",
-                      !hasOpenQuestions
-                        ? "border-confirmed-border bg-confirmed-bg text-confirmed-text"
-                        : currentTurnCount >= 2
-                          ? "border-confirmed-border bg-confirmed-bg text-confirmed-text"
-                          : "border-unclear-border bg-unclear-bg text-unclear-text",
-                    )}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "h-1.5 w-1.5 rounded-full",
-                        !hasOpenQuestions || currentTurnCount >= 2
-                          ? "bg-emerald-500"
-                          : "bg-amber-500",
-                      )}
-                    />
-                    {!hasOpenQuestions
-                      ? "All confirmed"
-                      : currentTurnCount >= 2
-                        ? `Updated · ${includedQuestions.length} left`
-                        : `${includedQuestions.length} ${includedQuestions.length === 1 ? "question" : "questions"}`}
-                  </span>
-                </div>
-              </div>
+              <h3 className="font-serif text-2xl leading-none text-ink-primary">
+                {currentTurnCount >= 2
+                  ? "Next Follow-Up Message"
+                  : "Follow-Up Message"}
+              </h3>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.8)]",
+                  !hasOpenQuestions
+                    ? "border-confirmed-border bg-confirmed-bg text-confirmed-text"
+                    : currentTurnCount >= 2
+                      ? "border-confirmed-border bg-confirmed-bg text-confirmed-text"
+                      : "border-unclear-border bg-unclear-bg text-unclear-text",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    !hasOpenQuestions || currentTurnCount >= 2
+                      ? "bg-emerald-500"
+                      : "bg-amber-500",
+                  )}
+                />
+                {!hasOpenQuestions
+                  ? "All confirmed"
+                  : currentTurnCount >= 2
+                    ? `Updated · ${includedQuestions.length} left`
+                    : `${includedQuestions.length} ${includedQuestions.length === 1 ? "question" : "questions"}`}
+              </span>
             </div>
 
             <SlidingGlassTabs
@@ -330,22 +323,6 @@ export function QuestionsTab({
           <div className="space-y-4 p-5">
             {/* Warm Archival Paper Inset Preview */}
             <div className="overflow-hidden rounded-xl border border-border-subtle bg-canvas/90 shadow-[inset_0_1px_3px_rgba(20,21,23,0.045)] transition-colors focus-within:border-obsidian/35 focus-within:bg-surface focus-within:ring-2 focus-within:ring-obsidian/10">
-              <div className="flex items-center justify-between border-b border-border-subtle/75 bg-white/55 px-3.5 py-1.5 font-mono text-[10px] text-ink-muted">
-                <span>
-                  {tone === "whatsapp"
-                    ? "WhatsApp / Quick Chat Draft"
-                    : "Client Email Draft"}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  {customMessageOverride !== null ? (
-                    <span className="rounded-full border border-border-strong bg-surface px-1.5 py-px text-ink-secondary">
-                      Custom edited
-                    </span>
-                  ) : (
-                    <span>Live editable preview</span>
-                  )}
-                </span>
-              </div>
               <textarea
                 key={`followup-${currentTurnCount}-${tone}`}
                 rows={Math.min(
@@ -375,15 +352,7 @@ export function QuestionsTab({
                   >
                     Reset draft
                   </LiquidGlassButton>
-                ) : (
-                  <span className="font-mono text-[10.5px] text-ink-muted">
-                    Reply shorthand like{" "}
-                    <code className="rounded border border-border-subtle bg-canvas px-1 py-0.5 text-ink-secondary">
-                      1A, 2B
-                    </code>{" "}
-                    auto-parses below
-                  </span>
-                )}
+                ) : null}
               </div>
 
               <LiquidGlassButton

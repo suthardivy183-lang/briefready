@@ -120,12 +120,28 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  const result = await executeAnalyzePipeline(validation.data);
-  return NextResponse.json(result, {
-    status: 200,
-    headers: {
-      "Cache-Control": "no-store, max-age=0",
-      ...rateHeaders,
-    },
-  });
+  try {
+    const result = await executeAnalyzePipeline(validation.data);
+    return NextResponse.json(result, {
+      status: 200,
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+        ...rateHeaders,
+      },
+    });
+  } catch {
+    return NextResponse.json(
+      {
+        error:
+          "BriefReady encountered an unexpected error while analyzing this message. Please try again.",
+      },
+      {
+        status: 500,
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+          ...rateHeaders,
+        },
+      },
+    );
+  }
 }

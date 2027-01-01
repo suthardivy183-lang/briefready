@@ -35,11 +35,14 @@ export const metadata: Metadata = {
       ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
       : "https://briefready-hazel-sigma.vercel.app",
   ),
-  title: "BriefReady — Assumption Firewall for Project Briefs",
+  title: "BriefReady — Assumption Firewall for Client Projects",
   description:
     "Turn messy client project messages into verified, editable project briefs without inventing missing facts.",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+  },
   openGraph: {
-    title: "BriefReady — Assumption Firewall for Project Briefs",
+    title: "BriefReady — Assumption Firewall for Client Projects",
     description:
       "Turn messy client messages into verified project briefs with exact source quotes, Decision Debt scoring, and prioritized client questions.",
     type: "website",
@@ -47,7 +50,7 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "BriefReady — Assumption Firewall for Project Briefs",
+    title: "BriefReady — Assumption Firewall for Client Projects",
     description:
       "Verify client requirements verbatim without inventing missing facts.",
   },

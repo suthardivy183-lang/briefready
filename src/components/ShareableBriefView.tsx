@@ -22,6 +22,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { copyToClipboard } from "@/lib/copyToClipboard";
 import { useToast } from "@/hooks/useToast";
 import {
   buildSignOffReceiptText,
@@ -216,24 +217,24 @@ export function ShareableBriefView() {
       timestampIso,
     );
 
-    try {
-      await navigator.clipboard.writeText(receiptText);
+    const copied = await copyToClipboard(receiptText);
+    if (copied) {
       setJustCopied(true);
       window.setTimeout(() => setJustCopied(false), 2200);
       showToast("Sign-off receipt copied! Paste it into WhatsApp or Email.");
-    } catch {
+    } else {
       showToast("Receipt generated below — copy manually if clipboard is blocked.");
     }
   };
 
   const handleCopyExistingReceipt = async () => {
     if (!receiptPreview) return;
-    try {
-      await navigator.clipboard.writeText(receiptPreview);
+    const copied = await copyToClipboard(receiptPreview);
+    if (copied) {
       setJustCopied(true);
       window.setTimeout(() => setJustCopied(false), 2200);
       showToast("Sign-off receipt copied to clipboard!");
-    } catch {
+    } else {
       showToast("Clipboard unavailable in this browser context.");
     }
   };
