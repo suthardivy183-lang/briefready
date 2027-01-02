@@ -488,6 +488,11 @@ export function ClientMicroCardModal({
     }
   };
 
+  const handleClose = () => {
+    stopDictation();
+    onClose();
+  };
+
   const handleStepChange = (nextIndex: number) => {
     stopDictation();
     setStepIndex(nextIndex);
@@ -515,31 +520,28 @@ export function ClientMicroCardModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: prefersReducedMotion ? 0.01 : 0.2, ease: EDITORIAL_EASE }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0F1115]/48 p-4 backdrop-blur-md"
+          className="fixed inset-0 z-[60] flex items-end justify-center bg-[#0F1115]/48 p-0 backdrop-blur-md sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Client Quick-Reply Micro-Card Preview"
-          onClick={() => {
-            stopDictation();
-            onClose();
-          }}
+          onClick={handleClose}
         >
           <motion.div
             ref={dialogRef}
             tabIndex={-1}
             initial={{
               opacity: 0,
-              scale: prefersReducedMotion ? 1 : 0.94,
-              y: prefersReducedMotion ? 0 : 18,
+              scale: prefersReducedMotion ? 1 : 0.96,
+              y: prefersReducedMotion ? 0 : 24,
             }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{
               opacity: 0,
-              scale: prefersReducedMotion ? 1 : 0.96,
-              y: prefersReducedMotion ? 0 : 12,
+              scale: prefersReducedMotion ? 1 : 0.97,
+              y: prefersReducedMotion ? 0 : 16,
             }}
             transition={prefersReducedMotion ? { duration: 0.01 } : EDITORIAL_SPRING}
-            className="relative isolate max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/65 bg-white/92 shadow-[0_2px_6px_rgba(20,21,23,0.1),0_32px_72px_-20px_rgba(12,14,18,0.48),inset_0_1px_1.5px_rgba(255,255,255,0.98)] backdrop-blur-2xl focus:outline-none"
+            className="relative isolate flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-white/65 bg-white/95 shadow-[0_2px_6px_rgba(20,21,23,0.1),0_32px_72px_-20px_rgba(12,14,18,0.48),inset_0_1px_1.5px_rgba(255,255,255,0.98)] backdrop-blur-2xl focus:outline-none sm:rounded-3xl"
             onClick={(event) => event.stopPropagation()}
           >
             {/* Top Apple-Tahoe Specular White Caustic Rim */}
@@ -548,14 +550,22 @@ export function ClientMicroCardModal({
               className="pointer-events-none absolute inset-x-10 top-0 z-20 h-px bg-gradient-to-r from-transparent via-white to-transparent"
             />
 
-            {/* Liquid Glass Mobile-Friendly Header */}
-            <div className="flex items-center justify-between border-b border-border-subtle/80 bg-gradient-to-b from-canvas/85 to-canvas/60 px-5 py-3.5">
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-confirmed-border/90 bg-gradient-to-b from-white to-confirmed-bg text-confirmed-text shadow-[0_2px_6px_rgba(4,120,87,0.12),inset_0_1px_0_rgba(255,255,255,0.95)]">
+            {/* Mobile Bottom-Sheet Drag Handle Indicator */}
+            <div
+              aria-hidden="true"
+              className="flex shrink-0 justify-center bg-canvas/85 pt-2.5 sm:hidden"
+            >
+              <span className="h-1 w-10 rounded-full bg-obsidian/15" />
+            </div>
+
+            {/* Pinned Liquid Glass Mobile-Friendly Header */}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle/80 bg-gradient-to-b from-canvas/85 to-canvas/60 px-4 py-3 sm:px-5 sm:py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-confirmed-border/90 bg-gradient-to-b from-white to-confirmed-bg text-confirmed-text shadow-[0_2px_6px_rgba(4,120,87,0.12),inset_0_1px_0_rgba(255,255,255,0.95)]">
                   <Smartphone className="h-4 w-4" aria-hidden="true" />
                 </span>
-                <div>
-                  <p className="text-xs font-semibold tracking-[-0.01em] text-ink-primary">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold tracking-[-0.01em] text-ink-primary">
                     Client Quick-Reply Card
                   </p>
                   <p className="font-mono text-[10px] text-ink-muted">
@@ -570,21 +580,19 @@ export function ClientMicroCardModal({
               </div>
 
               <LiquidGlassButton
-                variant="ghost"
+                variant="glass"
                 size="xs"
-                onClick={() => {
-                  stopDictation();
-                  onClose();
-                }}
+                onClick={handleClose}
                 aria-label="Close client preview modal"
-                className="h-8 w-8 rounded-full p-0"
+                className="h-9 shrink-0 rounded-full px-3 text-xs font-medium sm:h-8 sm:w-8 sm:px-0"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <X className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                <span className="ml-1 sm:hidden">Close</span>
               </LiquidGlassButton>
             </div>
 
-            {/* Liquid Glass Step Progress Bar & Interactive Dots */}
-            <div className="border-b border-border-subtle/70 bg-white/60">
+            {/* Pinned Liquid Glass Step Progress Bar & Interactive Dots */}
+            <div className="shrink-0 border-b border-border-subtle/70 bg-white/70">
               <div className="h-1 w-full overflow-hidden bg-obsidian/[0.06]">
                 <motion.div
                   className="h-full rounded-r-full bg-gradient-to-r from-obsidian via-obsidian to-emerald-600"
@@ -596,7 +604,7 @@ export function ClientMicroCardModal({
                 />
               </div>
 
-              <div className="flex items-center justify-between px-5 py-2.5">
+              <div className="flex items-center justify-between px-4 py-2 sm:px-5 sm:py-2.5">
                 <span className="font-mono text-[11px] font-medium text-ink-muted">
                   Decision {safeIndex + 1} of {cappedQuestions.length}
                 </span>
@@ -628,8 +636,8 @@ export function ClientMicroCardModal({
               </div>
             </div>
 
-            {/* Directional Single-Decision Card Stage */}
-            <div className="overflow-x-hidden p-5">
+            {/* Scrollable Directional Single-Decision Card Stage */}
+            <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-4 sm:p-5">
               <AnimatePresence
                 mode="wait"
                 custom={slideDirection}
@@ -673,7 +681,7 @@ export function ClientMicroCardModal({
                   </span>
 
                   <div>
-                    <h3 className="font-serif text-[1.5rem] leading-[1.2] tracking-[-0.012em] text-ink-primary">
+                    <h3 className="font-serif text-[1.25rem] leading-[1.22] tracking-[-0.012em] text-ink-primary sm:text-[1.5rem] sm:leading-[1.2]">
                       {currentQuestion.question}
                     </h3>
                     <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
@@ -802,17 +810,27 @@ export function ClientMicroCardModal({
               </AnimatePresence>
             </div>
 
-            {/* Liquid Glass Footer Controls */}
-            <div className="flex items-center justify-between gap-2 border-t border-border-subtle/80 bg-gradient-to-b from-canvas/55 to-canvas/85 px-5 py-3.5">
-              <LiquidGlassButton
-                variant="glass"
-                size="sm"
-                disabled={safeIndex === 0}
-                onClick={() => handleStepChange(safeIndex - 1)}
-                iconLeft={<ArrowLeft className="h-3.5 w-3.5" />}
-              >
-                Back
-              </LiquidGlassButton>
+            {/* Pinned Liquid Glass Footer Controls */}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border-subtle/80 bg-gradient-to-b from-canvas/80 to-canvas px-4 py-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-3.5">
+              {safeIndex === 0 ? (
+                <LiquidGlassButton
+                  variant="glass"
+                  size="sm"
+                  onClick={handleClose}
+                  iconLeft={<X className="h-3.5 w-3.5" />}
+                >
+                  Cancel
+                </LiquidGlassButton>
+              ) : (
+                <LiquidGlassButton
+                  variant="glass"
+                  size="sm"
+                  onClick={() => handleStepChange(safeIndex - 1)}
+                  iconLeft={<ArrowLeft className="h-3.5 w-3.5" />}
+                >
+                  Back
+                </LiquidGlassButton>
+              )}
 
               <div className="flex items-center gap-2">
                 {!isLastStep ? (
@@ -842,7 +860,7 @@ export function ClientMicroCardModal({
             </div>
 
             {/* Verbatim Provenance Micro-Footer */}
-            <div className="flex items-center justify-center gap-1.5 border-t border-border-subtle/70 bg-white/80 px-4 py-2 font-mono text-[10px] text-ink-muted">
+            <div className="hidden shrink-0 items-center justify-center gap-1.5 border-t border-border-subtle/70 bg-white/80 px-4 py-2 font-mono text-[10px] text-ink-muted sm:flex">
               <ShieldCheck
                 className="h-3 w-3 text-confirmed-text"
                 aria-hidden="true"
