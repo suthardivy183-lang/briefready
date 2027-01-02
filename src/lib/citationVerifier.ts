@@ -34,6 +34,56 @@ const CITATION_DOWNGRADE_REASON =
 const UNANCHORED_DEADLINE_DOWNGRADE_REASON =
   "Auto-downgraded by Gate 3: unanchored holiday, quarter, or vague timeframe cannot be confirmed as a fixed deadline without a calendar date.";
 
+const UNACHIEVABLE_ABSOLUTE_DOWNGRADE_REASON =
+  "Auto-downgraded by Gate 3: unachievable absolute SLA ('zero downtime', 'zero bugs', 'bug-free', 'completely secure') requires a measurable target instead of an absolute guarantee.";
+
+const APPROXIMATE_BUDGET_DOWNGRADE_REASON =
+  "Auto-downgraded by Gate 3: approximate or tentative budget wording ('approx', 'around', 'roughly', 'lagbhag') must be confirmed before quoting.";
+
+const UNACHIEVABLE_SLA_ABSOLUTE_PATTERN =
+  /\b(?:zero\s+(?:downtime|bugs?|errors?|defects?|latency)|no\s+downtime|bug-?free|completely\s+secure|100%\s+(?:uptime|bug-?free|secure))\b/i;
+
+const APPROXIMATE_BUDGET_PATTERN =
+  /\b(?:approx(?:\.|imately)?|roughly|lagbhag|ballpark|tentative(?:ly)?)\b/i;
+
+const TURN1_AROUND_BUDGET_PATTERN = /\baround\b/i;
+
+function isApproximateBudgetMention(
+  turnText: string,
+  turnNumber: number,
+  startOffset: number,
+  endOffset: number,
+  verbatimQuote: string,
+): boolean {
+  const matchesTentative = (segment: string): boolean =>
+    APPROXIMATE_BUDGET_PATTERN.test(segment) ||
+    (turnNumber === 1 && TURN1_AROUND_BUDGET_PATTERN.test(segment));
+
+  if (matchesTentative(verbatimQuote)) {
+    return true;
+  }
+  const before = turnText.slice(Math.max(0, startOffset - 22), startOffset);
+  const after = turnText.slice(endOffset, Math.min(turnText.length, endOffset + 22));
+  const clauseBefore = before.slice(
+    Math.max(
+      before.lastIndexOf("."),
+      before.lastIndexOf(","),
+      before.lastIndexOf(";"),
+      before.lastIndexOf("\n"),
+    ) + 1,
+  );
+  const afterBreaks = [
+    after.indexOf("."),
+    after.indexOf(","),
+    after.indexOf(";"),
+    after.indexOf("\n"),
+  ].filter((idx) => idx !== -1);
+  const clauseAfter =
+    afterBreaks.length > 0 ? after.slice(0, Math.min(...afterBreaks)) : after;
+
+  return matchesTentative(clauseBefore) || matchesTentative(clauseAfter);
+}
+
 const UNANCHORED_DEADLINE_PATTERN =
   /^(?:(?:before|by|around|after)\s+(?:holi|diwali|deepavali|eid|christmas|new\s+year(?:'s)?|thanksgiving|black\s+friday|cyber\s+monday|navratri|pongal|onam|easter)|(?:holi|diwali|deepavali|eid|christmas|navratri)\s+se\s+pehle|q[1-4](?:\s+\d{4})?(?:\s+launch)?|(?:next|this)\s+(?:week|month|quarter)|later|someday|eventually|asap|soon|quickly|urgent|urgently|right away|as soon as possible|jaldi|fatafat)$/i;
 
@@ -486,6 +536,68 @@ export function verifyExtractionAgainstSource(
         continue;
       }
 
+      // Rule 2C: Unachievable SLA absolutes ("zero downtime", "zero bugs", "bug-free", "completely secure")
+      // cannot be confirmed as guaranteed deliverables/constraints without measurable targets.
+      if (
+        item.status === "confirmed" &&
+        UNACHIEVABLE_SLA_ABSOLUTE_PATTERN.test(match.verbatimQuote) &&
+        match.verbatimQuote.length <= 60
+      ) {
+        downgradedItemIds.push(item.id);
+        verifiedItems.push({
+          ...item,
+          status: "unclear",
+          turnNumber: match.turnNumber,
+          sourceQuote: match.verbatimQuote,
+          startOffset: match.startOffset,
+          endOffset: match.endOffset,
+          verifiedExactMatch: true,
+          entailmentVerdict: "partially_supported",
+          debtTier: 2,
+          earsCriterion: null,
+          riskReason: appendRiskReason(
+            item.riskReason,
+            UNACHIEVABLE_ABSOLUTE_DOWNGRADE_REASON,
+          ),
+        });
+        continue;
+      }
+
+      // Rule 2D: Approximate/tentative budgets ("approx 40-50k lagbhag", "around 15k", "roughly $5k")
+      // cannot be locked as confirmed fixed budgets without explicit client confirmation.
+      if (item.status === "confirmed" && item.category === "budget") {
+        const matchedTurnText =
+          turns.find((t) => t.turnNumber === match.turnNumber)?.rawText ?? "";
+        if (
+          isApproximateBudgetMention(
+            matchedTurnText,
+            match.turnNumber,
+            match.startOffset,
+            match.endOffset,
+            match.verbatimQuote,
+          )
+        ) {
+          downgradedItemIds.push(item.id);
+          verifiedItems.push({
+            ...item,
+            status: "unclear",
+            turnNumber: match.turnNumber,
+            sourceQuote: match.verbatimQuote,
+            startOffset: match.startOffset,
+            endOffset: match.endOffset,
+            verifiedExactMatch: true,
+            entailmentVerdict: "partially_supported",
+            debtTier: 1,
+            earsCriterion: null,
+            riskReason: appendRiskReason(
+              item.riskReason,
+              APPROXIMATE_BUDGET_DOWNGRADE_REASON,
+            ),
+          });
+          continue;
+        }
+      }
+
       verifiedItems.push({
         ...item,
         turnNumber: match.turnNumber,
@@ -597,6 +709,12 @@ function lockBriefField(
 const DELIVERABLE_EXPLICIT_SIZE_PATTERN =
   /\b(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*[- ]?\s*(?:core\s+|main\s+|static\s+|marketing\s+|landing\s+)?(?:pages?|screens?|views?|modules?|sections?|seconds?|sec|minutes?|min|slides?|videos?|reels?|deliverables?|assets?)\b/i;
 
+const EXPLICIT_BUDGET_QUOTE_PATTERN =
+  /(?:(?:AUD|CAD|SGD|USD|EUR|GBP|INR)\s*)?(?:[£$€₹]|\bRs\.?\s?)\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:k|lakhs?|lacs?|crores?|rupees?|dollars?|euros?|pounds?|usd|eur|gbp|inr)\b/i;
+
+const EXPLICIT_RESPONSIBILITY_QUOTE_PATTERN =
+  /\b(?:client|owner|founder|team|agency|we|i|dr\.?\s+\w+)\s+(?:will\s+)?(?:uploads?|provides?|supplies?|shares?|sends?|gives?|writes?|delivers?|handles?\s+(?:all\s+)?(?:copy|content|photos?|photography|footage|assets?|logos?))\b/i;
+
 function hasConfirmedScopeBacking(
   verifiedItems: readonly EvidenceItem[],
 ): boolean {
@@ -610,6 +728,50 @@ function hasConfirmedScopeBacking(
       item.category === "deliverable" &&
       item.sourceQuote !== null &&
       DELIVERABLE_EXPLICIT_SIZE_PATTERN.test(item.sourceQuote),
+  );
+}
+
+function hasConfirmedBudgetBacking(
+  verifiedItems: readonly EvidenceItem[],
+): boolean {
+  if (hasConfirmedCategory(verifiedItems, ["budget"])) {
+    return true;
+  }
+  const hasBudgetConflict = verifiedItems.some(
+    (item) => item.category === "budget" && item.status === "conflict",
+  );
+  if (hasBudgetConflict) {
+    return false;
+  }
+  return verifiedItems.some(
+    (item) =>
+      item.status === "confirmed" &&
+      item.verifiedExactMatch &&
+      (item.category === "constraint" ||
+        item.category === "deliverable" ||
+        item.category === "scope") &&
+      item.sourceQuote !== null &&
+      EXPLICIT_BUDGET_QUOTE_PATTERN.test(item.sourceQuote) &&
+      !APPROXIMATE_BUDGET_PATTERN.test(item.sourceQuote),
+  );
+}
+
+function hasConfirmedResponsibilityBacking(
+  verifiedItems: readonly EvidenceItem[],
+): boolean {
+  if (hasConfirmedCategory(verifiedItems, ["responsibility"])) {
+    return true;
+  }
+  return verifiedItems.some(
+    (item) =>
+      item.status === "confirmed" &&
+      item.verifiedExactMatch &&
+      (item.category === "constraint" ||
+        item.category === "timeline" ||
+        item.category === "deliverable" ||
+        item.category === "scope") &&
+      item.sourceQuote !== null &&
+      EXPLICIT_RESPONSIBILITY_QUOTE_PATTERN.test(item.sourceQuote),
   );
 }
 
@@ -860,6 +1022,20 @@ export function sanitizeDraftBrief(
       ? cleanedScopeSize
       : TO_BE_CONFIRMED;
 
+  const cleanedContentOwner = stripBriefLabelPrefix(brief.contentOwner);
+  const contentOwner =
+    !isBlankOrVagueSentinel(cleanedContentOwner) &&
+    hasConfirmedResponsibilityBacking(verifiedItems)
+      ? cleanedContentOwner
+      : TO_BE_CONFIRMED;
+
+  const cleanedBudget = stripBriefLabelPrefix(brief.budgetConstraint);
+  const budgetConstraint =
+    !isBlankOrVagueSentinel(cleanedBudget) &&
+    hasConfirmedBudgetBacking(verifiedItems)
+      ? cleanedBudget
+      : TO_BE_CONFIRMED;
+
   return {
     projectType: lockBriefField(brief.projectType, verifiedItems, [
       "deliverable",
@@ -872,12 +1048,8 @@ export function sanitizeDraftBrief(
     ]),
     targetDeadline,
     pageOrScopeSize,
-    contentOwner: lockBriefField(brief.contentOwner, verifiedItems, [
-      "responsibility",
-    ]),
-    budgetConstraint: lockBriefField(brief.budgetConstraint, verifiedItems, [
-      "budget",
-    ]),
+    contentOwner,
+    budgetConstraint,
     definitionOfDone: lockBriefField(brief.definitionOfDone, verifiedItems, [
       "acceptance",
     ]),

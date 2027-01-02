@@ -41,7 +41,10 @@ import {
   stripBriefLabelPrefix,
   verifyExtractionAgainstSource,
 } from "@/lib/citationVerifier";
-import { applySameTurnContradictionGuard } from "@/lib/contradictionGuard";
+import {
+  applyCrossTurnExclusionConflictGuard,
+  applySameTurnContradictionGuard,
+} from "@/lib/contradictionGuard";
 import {
   buildQuestions,
   detectConversationCurrency,
@@ -127,11 +130,41 @@ export function isGibberishInput(text: string): boolean {
     return true;
   }
 
-  // Detect Latin keyboard-smash strings via low vowel ratio or extreme consonant runs
+  // Detect Latin keyboard-smash strings via low vowel ratio, keyboard-row runs, or extreme consonant runs
   const latinLetters = trimmed.match(/[a-zA-Z]/g) ?? [];
   if (latinLetters.length >= 10 && latinLetters.length === letters.length) {
     const vowelCount = latinLetters.filter((ch) => /[aeiouyAEIOUY]/.test(ch)).length;
     if (vowelCount / latinLetters.length < 0.12) {
+      return true;
+    }
+
+    const KEYBOARD_ROWS = [
+      "qwertyuiop",
+      "asdfghjkl",
+      "zxcvbnm",
+      "poiuytrewq",
+      "lkjhgfdsa",
+      "mnbvcxz",
+    ];
+    const hasKeyboardRowRun = (word: string): boolean => {
+      const lower = word.toLowerCase();
+      if (lower.length < 5) return false;
+      for (const row of KEYBOARD_ROWS) {
+        for (let i = 0; i <= row.length - 5; i += 1) {
+          if (lower.includes(row.slice(i, i + 5))) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const smashWordCount = words.filter(
+      (word) =>
+        hasKeyboardRowRun(word) ||
+        (/^[a-zA-Z]{6,}$/.test(word) && /[bcdfghjklmnpqrstvwxz]{6,}/i.test(word)),
+    ).length;
+    if (smashWordCount >= 2 && smashWordCount / words.length >= 0.5) {
       return true;
     }
 
@@ -436,16 +469,25 @@ function isGate1SmellSuperseded(
     );
   }
 
-  // 2. Subjective/approximate budget terms ("cheap", "tight budget", "around 15k") cleared by newer confirmed budget
+  // 2. Subjective/approximate budget terms ("cheap", "tight budget", "around 15k") cleared by newer confirmed budget,
+  //    or non-approximate subjective terms ("cheap", "affordable") superseded by a same-turn confirmed fixed budget.
   if (
     smell.category === "subjective_adjective" &&
     BUDGET_SMELL_PATTERN.test(loweredPhrase)
   ) {
+    const hasBudgetConflict = items.some(
+      (item) => item.category === "budget" && item.status === "conflict",
+    );
+    const isApproxModifier = /^(?:around\s+\d|approx|roughly)/i.test(
+      loweredPhrase,
+    );
     return items.some(
       (item) =>
         item.category === "budget" &&
         item.status === "confirmed" &&
-        item.turnNumber > turnNumber,
+        !hasBudgetConflict &&
+        (item.turnNumber > turnNumber ||
+          (!isApproxModifier && item.turnNumber === turnNumber)),
     );
   }
 
@@ -1018,6 +1060,14 @@ export function reconcileQuestionsWithUnresolvedItems(
         item.status === "confirmed" &&
         hasConcreteCalendarDate(`${item.sourceQuote ?? ""} ${item.summary}`),
     );
+  const hasBudgetConflict = unresolvedItems.some(
+    (item) => item.category === "budget" && item.status === "conflict",
+  );
+  const hasConfirmedFixedBudget =
+    !hasBudgetConflict &&
+    items.some(
+      (item) => item.category === "budget" && item.status === "confirmed",
+    );
 
   const unresolvedIds = new Set(unresolvedItems.map((item) => item.id));
   const deliverableText = items
@@ -1042,6 +1092,9 @@ export function reconcileQuestionsWithUnresolvedItems(
     }
     const topic = inferQuestionTopicKey(question);
     if (topic === "timeline" && hasConfirmedCalendarDeadline) {
+      continue;
+    }
+    if (topic === "budget" && hasConfirmedFixedBudget) {
       continue;
     }
     const stillRelevant =
@@ -1078,6 +1131,12 @@ export function reconcileQuestionsWithUnresolvedItems(
 
   for (const candidate of synthesized) {
     const candidateTopic = inferQuestionTopicKey(candidate);
+    if (candidateTopic === "timeline" && hasConfirmedCalendarDeadline) {
+      continue;
+    }
+    if (candidateTopic === "budget" && hasConfirmedFixedBudget) {
+      continue;
+    }
     const alreadyCoveredById = candidate.resolvesItemIds.some((id) =>
       coveredItemIds.has(id),
     );
@@ -1354,21 +1413,82 @@ export async function executeAnalyzePipeline(
             budgetConstraint: guarded.reconciledBudgetValue,
           }
         : scopeReconciled.draftBrief;
-    const sanitizedBrief = sanitizeDraftBrief(
+    const reversalGuarded = applyCrossTurnExclusionConflictGuard(
+      turns,
+      guarded.items,
       briefWithReconciledBudget,
-      guarded.items,
-    );
-    const reconciledChecklist = reconcileChecklist(
       scopeReconciled.checklist,
-      guarded.items,
+      guarded.questions,
+    );
+    const sanitizedBrief = sanitizeDraftBrief(
+      reversalGuarded.draftBrief,
+      reversalGuarded.items,
+    );
+
+    // Ensure core Tier-1 fields locked to "To be confirmed" never silently report READY_TO_BUILD
+    // if Pass A omitted explicit status:"missing" items for budget or target deadline.
+    const itemsWithCoreMissing = reversalGuarded.items.map((item) => ({
+      ...item,
+    }));
+    const latestTurnNum = turns[turns.length - 1]?.turnNumber ?? 1;
+    if (
+      sanitizedBrief.budgetConstraint === "To be confirmed" &&
+      !itemsWithCoreMissing.some((item) => item.category === "budget")
+    ) {
+      itemsWithCoreMissing.push({
+        id: "missing-budget-inferred",
+        title: "Budget constraint",
+        category: "budget",
+        status: "missing",
+        turnNumber: latestTurnNum,
+        summary: "No approved budget or budget range was provided.",
+        sourceQuote: null,
+        startOffset: null,
+        endOffset: null,
+        verifiedExactMatch: false,
+        entailmentVerdict: "not_applicable",
+        isImplicit: false,
+        riskReason:
+          "Missing budget boundaries make architecture and quoting decisions risky.",
+        debtTier: 1,
+        earsCriterion: null,
+      });
+    }
+    if (
+      sanitizedBrief.targetDeadline === "To be confirmed" &&
+      !itemsWithCoreMissing.some((item) => item.category === "timeline")
+    ) {
+      itemsWithCoreMissing.push({
+        id: "missing-timeline-inferred",
+        title: "Target launch date",
+        category: "timeline",
+        status: "missing",
+        turnNumber: latestTurnNum,
+        summary: "No concrete launch or delivery deadline was provided.",
+        sourceQuote: null,
+        startOffset: null,
+        endOffset: null,
+        verifiedExactMatch: false,
+        entailmentVerdict: "not_applicable",
+        isImplicit: false,
+        riskReason:
+          "Missing target delivery date blocks milestone planning and fixed-price estimates.",
+        debtTier: 1,
+        earsCriterion: null,
+      });
+    }
+
+    const reconciledChecklist = reconcileChecklist(
+      reversalGuarded.checklist,
+      itemsWithCoreMissing,
     );
     const reconciledQuestions = reconcileQuestionsWithUnresolvedItems(
-      guarded.items,
-      guarded.questions,
+      itemsWithCoreMissing,
+      reversalGuarded.questions,
       turns,
     );
     const enforced = enforceBriefInvariants({
-      items: guarded.items,
+      items: itemsWithCoreMissing,
       draftBrief: sanitizedBrief,
       checklist: reconciledChecklist,
       questions: reconciledQuestions,

@@ -52,10 +52,56 @@ function isUnqualifiedResponsive(
 }
 
 const QUOTE_OR_CONVERSATIONAL_SPEED_PREFIX =
-  /\b(?:(?:please|pls)\s+)?(?:send\s+(?:me\s+|us\s+)?(?:a\s+|the\s+)?)?(?:quote|quotation|estimate|proposal|pricing|answering|answer|replying|typing|writing|messaging|texting|responding|just\s+for\s+(?:the\s+)?quote)\s*$/i;
+  /\b(?:(?:please|pls)\s+)?(?:send\s+(?:me\s+|us\s+)?(?:a\s+|the\s+)?)?(?:quote|quotation|estimate|proposal|pricing|(?:answering|answer|replying|typing|writing|messaging|texting|responding)(?:\s+(?:super|very|really|real|pretty|so|quite|extremely|extra))?|just\s+for\s+(?:the\s+)?quote)\s*$/i;
 
 const QUOTED_META_WRAPPER_OPEN = /["'“‘]$/;
 const QUOTED_META_WRAPPER_CLOSE = /^["'”’]/;
+
+const QUOTED_META_DISMISSAL_PATTERN =
+  /\b(?:joke|jokes|joking|kidding|sarcasm|sarcastic|just\s+for|was\s+just|were\s+just|didn['’]t\s+mean|ignore|forget|scratch|real\s+budget|actual\s+budget|real\s+deadline|was\s+a\s+typo)\b/i;
+
+function getEnclosingSentenceForSmell(
+  text: string,
+  startOffset: number,
+  endOffset: number,
+): string {
+  const before = text.slice(0, startOffset);
+  const after = text.slice(endOffset);
+  const prevBreak = Math.max(
+    before.lastIndexOf("."),
+    before.lastIndexOf("!"),
+    before.lastIndexOf("?"),
+    before.lastIndexOf("\n"),
+  );
+  const nextBreaks = [
+    after.indexOf("."),
+    after.indexOf("!"),
+    after.indexOf("?"),
+    after.indexOf("\n"),
+  ].filter((idx) => idx !== -1);
+  const sentenceEnd =
+    nextBreaks.length > 0 ? endOffset + Math.min(...nextBreaks) : text.length;
+  return text.slice(prevBreak + 1, sentenceEnd);
+}
+
+function isQuotedMetaReference(
+  text: string,
+  startOffset: number,
+  endOffset: number,
+): boolean {
+  const charBefore = startOffset > 0 ? text.slice(startOffset - 1, startOffset) : "";
+  const charAfter = endOffset < text.length ? text.slice(endOffset, endOffset + 1) : "";
+  if (
+    !(
+      QUOTED_META_WRAPPER_OPEN.test(charBefore) &&
+      QUOTED_META_WRAPPER_CLOSE.test(charAfter)
+    )
+  ) {
+    return false;
+  }
+  const sentence = getEnclosingSentenceForSmell(text, startOffset, endOffset);
+  return QUOTED_META_DISMISSAL_PATTERN.test(sentence);
+}
 
 function isConversationalOrQuotedMetaSpeed(
   text: string,
@@ -72,7 +118,7 @@ function isConversationalOrQuotedMetaSpeed(
     return true;
   }
 
-  const windowStart = Math.max(0, startOffset - 36);
+  const windowStart = Math.max(0, startOffset - 42);
   let prefix = text.slice(windowStart, startOffset);
   const clauseBreak = Math.max(
     prefix.lastIndexOf("."),
@@ -90,15 +136,19 @@ function isConversationalOrQuotedMetaSpeed(
     return true;
   }
 
-  // Also catch "Answering fast between calls" or "quote me ASAP"
-  const afterWindow = text.slice(endOffset, Math.min(text.length, endOffset + 24));
+  // Also catch "Answering super fast from the cab" / "Answering fast between calls" / "quote me ASAP"
+  const afterWindow = text.slice(endOffset, Math.min(text.length, endOffset + 28));
   if (
-    /\b(?:answering|replying|typing|writing|messaging|texting)\s*$/i.test(prefix) ||
+    /\b(?:answering|replying|typing|writing|messaging|texting|responding)(?:\s+(?:super|very|really|real|pretty|so|quite|extremely|extra))?\s*$/i.test(
+      prefix,
+    ) ||
     (/\b(?:quote|estimate|proposal)\b/i.test(prefix) &&
       !/\b(?:launch|live|deliver|delivery|build|ship|site|website|app|project)\b/i.test(
         prefix,
       )) ||
-    /^\s+between\s+calls\b/i.test(afterWindow)
+    /^\s+(?:between\s+calls|from\s+(?:the\s+)?(?:cab|car|train|airport|uber|phone))\b/i.test(
+      afterWindow,
+    )
   ) {
     return true;
   }
@@ -119,6 +169,9 @@ function isActionableSubjectiveSmell(
   startOffset: number,
   endOffset: number,
 ): boolean {
+  if (isQuotedMetaReference(text, startOffset, endOffset)) {
+    return false;
+  }
   const phrase = text.slice(startOffset, endOffset).toLowerCase();
   if (phrase === "fast") {
     return !isConversationalOrQuotedMetaSpeed(text, startOffset, endOffset);
@@ -131,9 +184,10 @@ const SMELL_RULES: readonly SmellRuleDefinition[] = [
   {
     ruleCode: "INCOSE-R26",
     category: "absolute",
-    pattern: /\b(?:completely secure|zero bugs|bug-free|always|never)\b|(?<!\w)100%(?!\w)/gi,
+    pattern:
+      /\b(?:completely secure|zero downtime|no downtime|zero bugs?|zero errors?|zero defects?|zero latency|bug-free|always|never)\b|(?<!\w)100%(?!\w)/gi,
     reason:
-      "Unachievable absolute ('100%', 'always', 'never', 'bug-free') creates unverifiable liability instead of measurable SLAs.",
+      "Unachievable absolute ('100%', 'zero downtime', 'always', 'never', 'bug-free') creates unverifiable liability instead of measurable SLAs.",
     priority: 1,
   },
   {

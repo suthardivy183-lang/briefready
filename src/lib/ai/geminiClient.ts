@@ -5,7 +5,7 @@ export const DEFAULT_VERIFY_MODEL = "gemini-3.5-flash-lite";
 export const FALLBACK_LIVE_MODEL = "gemini-3.5-flash-lite";
 export const SECONDARY_LIVE_MODEL = "gemini-3.1-flash-lite";
 
-const MODEL_COOLDOWN_MS = 60_000;
+const MODEL_COOLDOWN_MS = 20_000;
 const modelCooldownUntil = new Map<string, number>();
 
 export function getFailoverLiveModel(primaryModel: string): string {
@@ -280,7 +280,8 @@ export async function callWithTimeoutAndRetry<T>(
       if (retryDelayMs > 0) {
         const expDelay = retryDelayMs * Math.pow(2, attempt);
         const hintDelay = parseRetryDelayHintMs(error) ?? 0;
-        const waitMs = Math.min(Math.max(expDelay, hintDelay), 8_000);
+        const jitterMs = Math.floor(Math.random() * 250);
+        const waitMs = Math.min(Math.max(expDelay, hintDelay) + jitterMs, 8_000);
         await delay(waitMs);
       }
     } finally {

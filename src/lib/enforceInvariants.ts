@@ -222,6 +222,9 @@ const NON_DEADLINE_MILESTONE_PATTERN =
 const EXCLUSION_PREFIX_IN_CONSTRAINT_PATTERN =
   /^(?:strictly\s+)?(?:no|without)\s+|^(?:do\s+not|don['’]t)\s+(?:build|include|add|need|want)\s+/i;
 
+const UNACHIEVABLE_SLA_CONSTRAINT_PATTERN =
+  /^(?:guarantee\s+|ensure\s+|must\s+have\s+)?(?:zero\s+(?:downtime|bugs?|errors?|defects?|latency)|no\s+downtime|bug-?free|completely\s+secure|100%\s+(?:uptime|bug-?free|secure))(?:\s+sla|\s+guarantee)?$/i;
+
 const CONSTRAINT_STOPWORDS = new Set<string>([
   "the",
   "a",
@@ -342,7 +345,11 @@ export function cleanConfirmedConstraintsFinal(
     }
 
     // 2. Strip exclusions (leading "NO " / "Strictly no " / "without " OR matches Out of Scope)
-    if (EXCLUSION_PREFIX_IN_CONSTRAINT_PATTERN.test(cleaned)) {
+    //    and unachievable absolute SLAs ("Zero downtime", "Zero bugs", "100% uptime")
+    if (
+      EXCLUSION_PREFIX_IN_CONSTRAINT_PATTERN.test(cleaned) ||
+      UNACHIEVABLE_SLA_CONSTRAINT_PATTERN.test(cleaned)
+    ) {
       continue;
     }
     const asExclusionKey = normalizeExclusionForDedupe(cleaned);

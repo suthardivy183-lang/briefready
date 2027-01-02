@@ -355,27 +355,139 @@ export function reconcileHumanEditsAfterFollowUp(params: {
     }
   }
 
-  // 2. Preserve checked-off `done` states and custom human-added deliverables
+  // 2. Preserve checked-off `done` states (across exact text, shared quote, semantic topic bucket,
+  //    or meaningful token overlap when AI rephrases a task between turns) and custom human-added deliverables
+  const CHECKLIST_TOPIC_BUCKETS: ReadonlyArray<{ id: string; pattern: RegExp }> = [
+    {
+      id: "content_owner",
+      pattern:
+        /\b(?:copy|copywriting|images?|photos?|photography|assets?|logos?|content|ownership|owner|branding|footage|materials?)\b/i,
+    },
+    {
+      id: "contact_form",
+      pattern: /\b(?:contact\s+form|inquiry\s+form|lead\s+form|form)\b/i,
+    },
+    {
+      id: "booking_flow",
+      pattern: /\b(?:booking|appointment|calendar|calendly|scheduling)\b/i,
+    },
+    {
+      id: "core_website_scope",
+      pattern: /\b(?:pages?|screens?|website|site|landing\s+page|storefront|portal)\b/i,
+    },
+    {
+      id: "visual_design",
+      pattern: /\b(?:visual|design|theme|palette|style|figma|wireframes?|mockups?|typography)\b/i,
+    },
+    {
+      id: "analytics_seo",
+      pattern: /\b(?:analytics|ga4|seo|tracking|handoff\s+training)\b/i,
+    },
+  ];
+
+  const CHECKLIST_STOPWORDS = new Set([
+    "the",
+    "and",
+    "for",
+    "with",
+    "all",
+    "confirm",
+    "finalize",
+    "define",
+    "build",
+    "create",
+    "provide",
+    "assign",
+    "clarify",
+    "setup",
+    "set",
+    "website",
+    "project",
+    "phase",
+  ]);
+
+  const extractChecklistTokens = (task: string): Set<string> => {
+    const words = task.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
+    return new Set(words.filter((w) => !CHECKLIST_STOPWORDS.has(w)));
+  };
+
+  const getChecklistBuckets = (task: string): string[] =>
+    CHECKLIST_TOPIC_BUCKETS.filter((b) => b.pattern.test(task)).map((b) => b.id);
+
   const doneByTask = new Set<string>();
+  const doneByQuote = new Set<string>();
+  const doneExtractedItems: ChecklistItem[] = [];
   const humanChecklistItems: ChecklistItem[] = [];
   for (const prevItem of priorAnalysis.checklist) {
-    if (prevItem.done) {
-      doneByTask.add(normalizeText(prevItem.task));
-    }
     if (prevItem.source === "human" || prevItem.id.startsWith("chk-custom-")) {
       humanChecklistItems.push({
         ...prevItem,
         source: "human",
         sourceQuote: null,
       });
+      continue;
+    }
+    if (prevItem.done) {
+      doneByTask.add(normalizeText(prevItem.task));
+      if (prevItem.sourceQuote) {
+        doneByQuote.add(normalizeText(prevItem.sourceQuote));
+      }
+      doneExtractedItems.push(prevItem);
     }
   }
+
+  const matchesPriorDoneExtracted = (freshItem: ChecklistItem): boolean => {
+    if (doneByTask.has(normalizeText(freshItem.task))) {
+      return true;
+    }
+    if (
+      freshItem.sourceQuote &&
+      doneByQuote.has(normalizeText(freshItem.sourceQuote))
+    ) {
+      return true;
+    }
+    if (doneExtractedItems.length === 0) {
+      return false;
+    }
+
+    const freshTokens = extractChecklistTokens(freshItem.task);
+    const freshBuckets = getChecklistBuckets(freshItem.task);
+
+    for (const prevDone of doneExtractedItems) {
+      // Token Jaccard / overlap check (>= 0.4 or >= 2 shared domain words)
+      const prevTokens = extractChecklistTokens(prevDone.task);
+      if (freshTokens.size > 0 && prevTokens.size > 0) {
+        let overlap = 0;
+        for (const t of freshTokens) {
+          if (prevTokens.has(t)) overlap += 1;
+        }
+        const union = freshTokens.size + prevTokens.size - overlap;
+        if (overlap >= 2 || (union > 0 && overlap / union >= 0.4)) {
+          return true;
+        }
+      }
+
+      // Semantic topic-bucket match when AI rephrased a task (e.g. "Provide website copy and images" -> "Finalize content ownership")
+      const prevBuckets = getChecklistBuckets(prevDone.task);
+      const sharedBucket = freshBuckets.find((b) => prevBuckets.includes(b));
+      if (sharedBucket) {
+        const freshCountInBucket = workingAnalysis.checklist.filter((c) =>
+          getChecklistBuckets(c.task).includes(sharedBucket),
+        ).length;
+        if (freshCountInBucket === 1) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  };
 
   const mergedChecklist: ChecklistItem[] = workingAnalysis.checklist.map(
     (item) => ({
       ...item,
       source: item.source ?? "extracted",
-      done: item.done || doneByTask.has(normalizeText(item.task)),
+      done: item.done || matchesPriorDoneExtracted(item),
     }),
   );
 
